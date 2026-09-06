@@ -1,0 +1,41 @@
+# Local dev / manual portability checks: brings up all three supported
+# engines at once. Point backend/.env's DB_* block at whichever one you
+# want to run against (development plan §1.9) — none of the application
+# code changes.
+version: "3.8"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: prozentcare
+      POSTGRES_PASSWORD: prozentcare
+      POSTGRES_DB: prozentcare_master
+    ports: ["5432:5432"]
+    volumes: [pc_postgres_data:/var/lib/postgresql/data]
+
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpass
+      MYSQL_USER: prozentcare
+      MYSQL_PASSWORD: prozentcare
+      MYSQL_DATABASE: prozentcare_master
+    ports: ["3306:3306"]
+    volumes: [pc_mysql_data:/var/lib/mysql]
+
+  # Unlike the postgres/mysql images, the official mssql image has no
+  # "create this database" env var — after it's up, create the database
+  # once via: sqlcmd -S localhost -U sa -P 'ProzentCare!1' -Q "CREATE DATABASE prozentcare_master"
+  mssql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "ProzentCare!1"
+    ports: ["1433:1433"]
+    volumes: [pc_mssql_data:/var/opt/mssql]
+
+volumes:
+  pc_postgres_data:
+  pc_mysql_data:
+  pc_mssql_data:

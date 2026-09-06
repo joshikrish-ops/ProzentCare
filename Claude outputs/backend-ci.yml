@@ -1,0 +1,101 @@
+name: Backend CI
+
+# Development plan §1.9: portability is verified on every push, not audited
+# before release. A migration or query that only works on one engine should
+# fail here within minutes, not surface after Sprint 4/5 has built more on
+# top of it.
+
+on:
+  push:
+    paths: ["backend/**", ".github/workflows/backend-ci.yml"]
+  pull_request:
+    paths: ["backend/**", ".github/workflows/backend-ci.yml"]
+
+jobs:
+  test:
+    name: Test (${{ matrix.engine }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [postgres, mysql, mssql]
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: prozentcare
+          POSTGRES_PASSWORD: prozentcare
+          POSTGRES_DB: prozentcare_master
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U prozentcare" --health-interval 5s --health-timeout 5s --health-retries 10
+        # TypeORM only refuses to boot the *other* two `type:` values, but a
+        # `services:` block itself can't be conditioned on the matrix — every
+        # engine's service runs for every leg. Cheap in CI minutes; not
+        # worth a workaround.
+
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: rootpass
+          MYSQL_USER: prozentcare
+          MYSQL_PASSWORD: prozentcare
+          MYSQL_DATABASE: prozentcare_master
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -h localhost -u root -prootpass" --health-interval 5s --health-timeout 5s --health-retries 10
+
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: "ProzentCare!1"
+        ports: ["1433:1433"]
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'ProzentCare!1' -Q 'SELECT 1'" --health-interval 5s --health-timeout 5s --health-retries 10
+
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - run: npm ci
+
+      - name: Create mssql database (no native "create db" env var on this image)
+        if: matrix.engine == 'mssql'
+        run: |
+          /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'ProzentCare!1' -Q "CREATE DATABASE prozentcare_master"
+
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+
+      - name: Configure engine-specific .env
+        run: |
+          cp .env.example .env
+          sed -i "s/^DB_ENGINE=.*/DB_ENGINE=${{ matrix.engine }}/" .env
+          sed -i "s/^JWT_ACCESS_SECRET=.*/JWT_ACCESS_SECRET=ci-access-secret-not-for-real-use/" .env
+          sed -i "s/^JWT_REFRESH_SECRET=.*/JWT_REFRESH_SECRET=ci-refresh-secret-not-for-real-use/" .env
+          case "${{ matrix.engine }}" in
+            postgres) sed -i "s/^DB_PORT=.*/DB_PORT=5432/;s/^DB_USERNAME=.*/DB_USERNAME=prozentcare/;s/^DB_PASSWORD=.*/DB_PASSWORD=prozentcare/" .env ;;
+            mysql)    sed -i "s/^DB_PORT=.*/DB_PORT=3306/;s/^DB_USERNAME=.*/DB_USERNAME=prozentcare/;s/^DB_PASSWORD=.*/DB_PASSWORD=prozentcare/" .env ;;
+            mssql)    sed -i "s/^DB_PORT=.*/DB_PORT=1433/;s/^DB_USERNAME=.*/DB_USERNAME=sa/;s/^DB_PASSWORD=.*/DB_PASSWORD=ProzentCare!1/" .env ;;
+          esac
+
+      - name: Run migrations against ${{ matrix.engine }}
+        run: npm run migration:run
+
+      - name: Seed against ${{ matrix.engine }}
+        run: npm run seed
+
+      - name: Seed is idempotent (run again, must not error or duplicate)
+        run: npm run seed

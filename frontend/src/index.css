@@ -1,0 +1,57 @@
+@import "tailwindcss";
+
+/*
+ * Tailwind v4, CSS-first config (dev-standards: "Tailwind v4 `@theme`
+ * tokens, `.dark`-class toggle, lucide-react size scale").
+ *
+ * `brand-*` is the one scale every primary action/focus ring/link uses —
+ * never a raw `blue-*`/`indigo-*` utility (dev-standards "Read this first"
+ * #3). The values below are a placeholder indigo scale: swap them for
+ * ProzentCare's real brand color whenever that's decided, and every
+ * component that used `brand-*` picks it up with no further changes.
+ *
+ * `dark-*` is the dark-mode surface scale (background/panel/border), kept
+ * separate from Tailwind's built-in `gray-*` so a designer can retune dark
+ * mode without touching every component that also uses gray for
+ * light-mode text/borders.
+ */
+@theme {
+  --color-brand-50: #eef2ff;
+  --color-brand-100: #e0e7ff;
+  --color-brand-200: #c7d2fe;
+  --color-brand-300: #a5b4fc;
+  --color-brand-400: #818cf8;
+  --color-brand-500: #6366f1;
+  --color-brand-600: #4f46e5;
+  --color-brand-700: #4338ca;
+  --color-brand-800: #3730a3;
+  --color-brand-900: #312e81;
+
+  --color-dark-50: #f8fafc;
+  --color-dark-100: #f1f5f9;
+  --color-dark-200: #e2e8f0;
+  --color-dark-300: #cbd5e1;
+  --color-dark-400: #94a3b8;
+  --color-dark-500: #64748b;
+  --color-dark-600: #475569;
+  --color-dark-700: #334155;
+  --color-dark-800: #1e293b;
+  --color-dark-900: #0f172a;
+  --color-dark-950: #020617;
+}
+
+/* Class-based dark mode (dev-standards: ".dark-class toggle", not
+   prefers-color-scheme-only) — Tailwind v4 dropped the JS `darkMode:
+   'class'` config option in favor of this custom variant. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-dark-50 text-dark-900 dark:bg-dark-950 dark:text-dark-50;
+  }
+}
