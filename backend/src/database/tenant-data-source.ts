@@ -1,3 +1,13 @@
+import { RuleExecution } from "../entities/tenant/RuleExecution";
+import { TicketFieldValue } from "../entities/tenant/TicketFieldValue";
+import { ApprovalInstance } from "../entities/tenant/ApprovalInstance";
+import { ApprovalAssignment } from "../entities/tenant/ApprovalAssignment";
+import { ApprovalDecision } from "../entities/tenant/ApprovalDecision";
+import { TicketLink } from "../entities/tenant/TicketLink";
+import { WorkflowInstance } from "../entities/tenant/WorkflowInstance";
+import { WorkflowTransitionHistory } from "../entities/tenant/WorkflowTransitionHistory";
+import { OutboxEvent } from "../entities/tenant/OutboxEvent";
+import { DueWork } from "../entities/tenant/DueWork";
 import { DataSource, DataSourceOptions } from "typeorm";
 import { env } from "../config/env";
 import { TenantUser } from "../entities/tenant/TenantUser";
@@ -31,6 +41,16 @@ const tenantEntities = [
   SlaPause,
   SlaEvent,
   TicketEscalation,
+  RuleExecution,
+  TicketFieldValue,
+  ApprovalInstance,
+  ApprovalAssignment,
+  ApprovalDecision,
+  TicketLink,
+  WorkflowInstance,
+  WorkflowTransitionHistory,
+  OutboxEvent,
+  DueWork,
 ];
 const tenantMigrationsGlob = __dirname + "/migrations/tenant/*.{ts,js}";
 

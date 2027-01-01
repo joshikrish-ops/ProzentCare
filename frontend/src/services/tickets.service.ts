@@ -29,8 +29,14 @@ export interface CreateTicketInput {
   categoryId?: string;
   summary: string;
   description: string;
-  priorityId: string;
+  /** Optional when the priority matrix derives it from impact and urgency. */
+  priorityId?: string;
   severityId: string;
+  impact?: string;
+  urgency?: string;
+  priorityOverrideReason?: string;
+  /** JSON object of custom field code to value. */
+  customFields?: string;
   expectedResult?: string;
   actualResult?: string;
   stepsToReproduce?: string;

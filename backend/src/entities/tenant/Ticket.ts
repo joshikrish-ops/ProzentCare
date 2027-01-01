@@ -1,4 +1,4 @@
-import { Column, CreateDateColumn, Entity, Index, UpdateDateColumn } from "typeorm";
+import { Column, CreateDateColumn, Entity, Index, UpdateDateColumn, VersionColumn } from "typeorm";
 import { UuidEntity } from "../common/UuidEntity";
 import { DATETIME_COLUMN_TYPE } from "../common/columnTypes";
 
@@ -54,6 +54,21 @@ export class Ticket extends UuidEntity {
   /** Always the master `statuses` row with `isInitial: true` at creation time (PRD §14) — not customer-selectable, see tickets.service.ts. */
   @Column({ name: "status_id", type: "varchar", length: 36 })
   statusId!: string;
+
+  /** Phase 3 PRD §22.13 — incremented on every update; stale transitions are rejected. */
+  @VersionColumn({ default: 1 })
+  version!: number;
+
+  /** Phase 3 priority matrix inputs: HIGH, MEDIUM or LOW. */
+  @Column({ type: "varchar", length: 10, nullable: true })
+  impact?: string | null;
+
+  @Column({ type: "varchar", length: 10, nullable: true })
+  urgency?: string | null;
+
+  /** Why the priority differs from the matrix, when someone or a rule set it. */
+  @Column({ name: "priority_override_reason", type: "varchar", length: 500, nullable: true })
+  priorityOverrideReason?: string | null;
 
   @Column()
   summary!: string;

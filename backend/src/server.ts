@@ -4,6 +4,7 @@ import { tenantConnectionManager } from "./database/tenant-connection-manager";
 import { env } from "./config/env";
 import { logger } from "./config/logger";
 import { startEmailRetryWorker, stopEmailRetryWorker } from "./modules/notifications/emailDelivery.service";
+import { startWorkflowWorker, stopWorkflowWorker } from "./modules/workflow/worker";
 import { startSlaWorker, stopSlaWorker } from "./modules/sla/workers/sla-worker";
 
 async function main() {
@@ -22,11 +23,13 @@ async function main() {
   // about to close.
   startSlaWorker();
   startEmailRetryWorker(); // PRD §73 — retries transient email failures.
+  startWorkflowWorker(); // Phase 3 — outbox delivery and persisted timers.
 
   const shutdown = async (signal: string) => {
     logger.info(`${signal} received, shutting down gracefully`);
     stopSlaWorker();
     stopEmailRetryWorker();
+    stopWorkflowWorker();
     server.close(async () => {
       await tenantConnectionManager.closeAll();
       await AppDataSource.destroy();

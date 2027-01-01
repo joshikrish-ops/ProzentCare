@@ -88,7 +88,7 @@ export async function resolveTicketReferences(input: {
     }
   }
 
-  const priority = await prioritiesRepository.findById(input.priorityId);
+  const priority = await prioritiesRepository.findById(input.priorityId!);
   if (!priority || priority.status !== "active") {
     throw AppError.badRequest("INVALID_PRIORITY", "Selected priority is not valid");
   }

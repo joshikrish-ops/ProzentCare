@@ -14,6 +14,7 @@ import { usePortalAuthStore } from "../../store/portalAuth.store";
 import { ticketsService } from "../../services/tickets.service";
 import { getApiErrorMessage } from "../../services/api";
 import type { TicketDto } from "../../types/ticket";
+import { PortalPhase3Panels } from "../../components/phase3/PortalPanels";
 
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -273,6 +274,8 @@ export function TicketDetailsPage() {
         <SlaPanel sla={ticket.sla} />
 
         <ResolutionSection ticket={ticket} />
+
+        <PortalPhase3Panels ticket={ticket} onChanged={() => void ticketsService.getById(ticket.id).then(setTicket)} />
 
         <section className="rounded-lg border border-dark-200 bg-white p-5 dark:border-dark-700 dark:bg-dark-900">
           <h2 className="mb-3 text-sm font-semibold text-dark-900 dark:text-dark-50">Details</h2>

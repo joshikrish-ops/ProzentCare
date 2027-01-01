@@ -6,7 +6,11 @@ export interface CreateTicketInput {
   moduleId?: string;
   ticketTypeId: string;
   categoryId?: string;
-  priorityId: string;
+  priorityId?: string;
+  impact?: "HIGH" | "MEDIUM" | "LOW";
+  urgency?: "HIGH" | "MEDIUM" | "LOW";
+  priorityOverrideReason?: string;
+  customFields?: Record<string, unknown>;
   severityId: string;
   summary: string;
   description: string;
@@ -171,6 +175,12 @@ export interface TicketDto extends TicketListItemDto {
   reopenedAt: Date | null;
   /** PRD §66 — statuses this ticket may move to next (support side only; empty for a customer read). */
   allowedStatusIds: string[];
+  /** Send back with a status change so a stale one is refused. */
+  version: number;
+  impact: string | null;
+  urgency: string | null;
+  priorityOverrideReason: string | null;
+  customFields: Array<{ code: string; label: string; fieldType: string; value: unknown }>;
   attachments: TicketAttachmentDto[];
   history: TicketHistoryDto[];
   /**
@@ -241,6 +251,9 @@ export interface TicketFormOptionsDto {
 
 /** Sprint 6 — the "Edit" action on Support Ticket Details (PRD §25.3): everything a support user can revise about a ticket's own descriptive content. Deliberately excludes `priorityId`/`severityId`/`statusId`/`assignedTo` — each of those has its own dedicated endpoint (with its own permission and its own history/audit wording), not a silent side effect of a generic edit. */
 export interface UpdateTicketFieldsInput {
+  impact?: "HIGH" | "MEDIUM" | "LOW" | null;
+  urgency?: "HIGH" | "MEDIUM" | "LOW" | null;
+  customFields?: Record<string, unknown>;
   ticketTypeId?: string;
   categoryId?: string | null;
   moduleId?: string | null;
@@ -335,6 +348,9 @@ export interface SupportTicketFormOptionsDto extends TicketFormOptionsDto {
 
 /** PRD §64.4/§67/§68 — what accompanies a status change; which field is mandatory depends on the target status. */
 export interface StatusChangeDetails {
+  /** Kept in the workflow history; some transitions require one. */
+  comment?: string;
+  customFields?: Record<string, unknown>;
   resolutionSummary?: string;
   rootCause?: string;
   correctiveAction?: string;

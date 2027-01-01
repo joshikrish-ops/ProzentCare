@@ -1,3 +1,20 @@
+import { BusinessRule } from "../entities/master/BusinessRule";
+import { BusinessRuleVersion } from "../entities/master/BusinessRuleVersion";
+import { CustomField } from "../entities/master/CustomField";
+import { TicketForm } from "../entities/master/TicketForm";
+import { TicketFormVersion } from "../entities/master/TicketFormVersion";
+import { PriorityMatrix } from "../entities/master/PriorityMatrix";
+import { ApprovalDefinition } from "../entities/master/ApprovalDefinition";
+import { ApprovalStep } from "../entities/master/ApprovalStep";
+import { ApprovalDelegation } from "../entities/master/ApprovalDelegation";
+import { ApprovalIndex } from "../entities/master/ApprovalIndex";
+import { RoutingRule } from "../entities/master/RoutingRule";
+import { RoutingSetting } from "../entities/master/RoutingSetting";
+import { Workflow } from "../entities/master/Workflow";
+import { WorkflowVersion } from "../entities/master/WorkflowVersion";
+import { WorkflowState } from "../entities/master/WorkflowState";
+import { WorkflowTransition } from "../entities/master/WorkflowTransition";
+import { AutoCloseSetting } from "../entities/master/AutoCloseSetting";
 import "reflect-metadata";
 import { DataSource, DataSourceOptions } from "typeorm";
 import { env } from "../config/env";
@@ -72,6 +89,23 @@ const masterEntities = [
   EscalationRule,
   SlaInstanceIndex,
   EmailDelivery,
+  BusinessRule,
+  BusinessRuleVersion,
+  CustomField,
+  TicketForm,
+  TicketFormVersion,
+  PriorityMatrix,
+  ApprovalDefinition,
+  ApprovalStep,
+  ApprovalDelegation,
+  ApprovalIndex,
+  RoutingRule,
+  RoutingSetting,
+  Workflow,
+  WorkflowVersion,
+  WorkflowState,
+  WorkflowTransition,
+  AutoCloseSetting,
 ];
 
 function buildConnectionOptions(): DataSourceOptions {

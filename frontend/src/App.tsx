@@ -24,6 +24,11 @@ import { BusinessCalendarsPage } from "./pages/admin/BusinessCalendarsPage";
 import { SlaPoliciesPage } from "./pages/admin/SlaPoliciesPage";
 import { SupportRoutingPage } from "./pages/admin/SupportRoutingPage";
 import { ProfilePage } from "./pages/admin/ProfilePage";
+import { WorkflowsPage } from "./pages/admin/phase3/WorkflowsPage";
+import { ApprovalsPage } from "./pages/admin/phase3/ApprovalsPage";
+import { RulesPage } from "./pages/admin/phase3/RulesPage";
+import { FormsPage } from "./pages/admin/phase3/FormsPage";
+import { MonitoringPage } from "./pages/admin/phase3/MonitoringPage";
 import { ProtectedRoute, RequirePermission } from "./routes/ProtectedRoute";
 import { PortalProtectedRoute, RequireTenantRole } from "./routes/PortalProtectedRoute";
 import { PortalLoginPage } from "./pages/portal/PortalLoginPage";
@@ -53,6 +58,61 @@ export function App() {
             </ProtectedRoute>
           }
         />
+        <Route
+          path="/admin/workflows"
+          element={
+            <ProtectedRoute>
+              <RequirePermission code="WORKFLOW_VIEW">
+                <WorkflowsPage />
+              </RequirePermission>
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/admin/approvals"
+          element={
+            <ProtectedRoute>
+              <RequirePermission code="APPROVAL_VIEW">
+                <ApprovalsPage />
+              </RequirePermission>
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/admin/rules"
+          element={
+            <ProtectedRoute>
+              <RequirePermission code="BUSINESS_RULE_VIEW">
+                <RulesPage />
+              </RequirePermission>
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/admin/forms"
+          element={
+            <ProtectedRoute>
+              <RequirePermission code="FORM_VIEW">
+                <FormsPage />
+              </RequirePermission>
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/admin/workflow-monitoring"
+          element={
+            <ProtectedRoute>
+              <RequirePermission code="WORKFLOW_EXECUTION_VIEW">
+                <MonitoringPage />
+              </RequirePermission>
+            </ProtectedRoute>
+          }
+        />
+
         <Route
           path="/admin/sla-policies"
           element={

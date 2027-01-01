@@ -3,6 +3,7 @@ import { seedRolesAndPermissions } from "./seedRolesAndPermissions";
 import { seedSuperAdmin } from "./seedSuperAdmin";
 import { seedConfigData } from "./seedConfigData";
 import { seedSlaDefaults } from "./seedSlaDefaults";
+import { ensureDefaultWorkflow } from "../modules/workflow/definition";
 import { logger } from "../config/logger";
 
 async function run() {
@@ -12,6 +13,7 @@ async function run() {
     await seedSuperAdmin();
     await seedConfigData();
     await seedSlaDefaults();
+    await ensureDefaultWorkflow();
     logger.info("Seed complete");
   } finally {
     await AppDataSource.destroy();

@@ -14,6 +14,7 @@ import { statusesService } from "../../../services/config.service";
 import { useReferenceDataCrud } from "../../../hooks/useReferenceDataCrud";
 import type { StatusDto } from "../../../types/config";
 import { usePermission } from "../../../store/auth.store";
+import { UnusedStatusesNote } from "../../../components/phase3/UnusedStatusesNote";
 
 const createSchema = z.object({
   name: z.string().min(1, "Required"),
@@ -147,6 +148,7 @@ export function StatusesPanel() {
 
   return (
     <div>
+      <UnusedStatusesNote refreshKey={result} />
       <div className="mb-4 flex items-center justify-between gap-2">
         <div className="relative w-72">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-dark-400" />

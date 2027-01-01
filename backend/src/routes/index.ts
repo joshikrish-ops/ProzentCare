@@ -1,4 +1,8 @@
+import { autoCloseRoutes, workflowRoutes } from "../modules/workflow/workflow.routes";
 import { Router } from "express";
+import { businessRuleRoutes, customFieldRoutes, monitoringRoutes, priorityMatrixRoutes, ticketFormRoutes } from "../modules/business-rules/phase3c.routes";
+import { approvalDefinitionRoutes, approvalRoutes, delegationRoutes } from "../modules/approvals/approvals.routes";
+import routingRoutes from "../modules/routing/routing.routes";
 import authRoutes from "../modules/auth/auth.routes";
 import usersRoutes from "../modules/users/users.routes";
 import rolesRoutes from "../modules/roles/roles.routes";
@@ -60,5 +64,17 @@ router.use("/sla/policies", slaPoliciesRoutes);
 router.use("/escalation/rules", escalationRulesRoutes);
 // Sprint 20 — Business Calendar CRUD (development plan §2).
 router.use("/business-calendars", businessCalendarsRoutes);
+// Phase 3 — workflows and auto-close.
+router.use("/workflows", workflowRoutes);
+router.use("/settings/auto-close", autoCloseRoutes);
+router.use("/approval-definitions", approvalDefinitionRoutes);
+router.use("/approvals", approvalRoutes);
+router.use("/approval-delegations", delegationRoutes);
+router.use("/routing-rules", routingRoutes);
+router.use("/business-rules", businessRuleRoutes);
+router.use("/custom-fields", customFieldRoutes);
+router.use("/ticket-forms", ticketFormRoutes);
+router.use("/priority-matrix", priorityMatrixRoutes);
+router.use("/", monitoringRoutes);
 
 export default router;

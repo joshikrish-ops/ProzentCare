@@ -266,6 +266,35 @@ export const notificationService = {
    * — an unassigned ticket being reopened has no one to notify beyond what
    * the queue itself already shows).
    */
+  /** Phase 3 — in-app and email notice to named vendor and customer users about one ticket. Never throws. */
+  async notifyUsers(
+    ds: DataSource,
+    customer: Customer,
+    ticket: Ticket,
+    event: NotificationEvent,
+    recipients: { vendorUserIds?: string[]; tenantUserIds?: string[] },
+    title: string,
+    message: string,
+    variables: Record<string, string> = {},
+  ): Promise<void> {
+    try {
+      for (const id of new Set(recipients.vendorUserIds ?? [])) {
+        const user = await resolveVendorRecipient(id);
+        if (!user) continue;
+        await writeVendorNotification(user.id, event, title, message, ticket, customer);
+        await sendNotificationEmail("vendor", user.email, event, { recipientName: `${user.firstName} ${user.lastName}`, ticketNumber: ticket.ticketNumber, ...variables });
+      }
+      for (const id of new Set(recipients.tenantUserIds ?? [])) {
+        const user = await resolveTenantRecipient(ds, id);
+        if (!user) continue;
+        await writeTenantNotification(ds, user.id, event, title, message, ticket);
+        await sendNotificationEmail("customer", user.email, event, { recipientName: `${user.firstName} ${user.lastName}`, ticketNumber: ticket.ticketNumber, ...variables });
+      }
+    } catch (err) {
+      logger.error("Workflow notification failed", { ticketId: ticket.id, event, error: err instanceof Error ? err.message : err });
+    }
+  },
+
   async onTicketStatusChanged(
     ds: DataSource,
     customer: Customer,
@@ -329,14 +358,16 @@ export const notificationService = {
     triggerLabel: string,
     extraEmails: string[],
     reason?: string | null,
+    isManual = false,
   ): Promise<void> {
+    const event = isManual ? NOTIFICATION_EVENTS.MANUAL_ESCALATION : NOTIFICATION_EVENTS.TICKET_ESCALATED;
     const title = `Ticket ${ticket.ticketNumber} escalated to ${groupName}`;
     const message = `Customer: ${customer.name}. ${ticket.summary}`;
     const details = { ...(await ticketVariables(customer, ticket)), escalationReason: reason ?? "" };
 
     for (const member of groupMembers) {
-      await writeVendorNotification(member.id, NOTIFICATION_EVENTS.TICKET_ESCALATED, title, message, ticket, customer);
-      await sendNotificationEmail("vendor", member.email, NOTIFICATION_EVENTS.TICKET_ESCALATED, {
+      await writeVendorNotification(member.id, event, title, message, ticket, customer);
+      await sendNotificationEmail("vendor", member.email, event, {
         recipientName: `${member.firstName} ${member.lastName}`,
         ...details,
         ticketNumber: ticket.ticketNumber,
@@ -348,7 +379,7 @@ export const notificationService = {
     }
 
     for (const email of extraEmails) {
-      await sendNotificationEmail("vendor", email, NOTIFICATION_EVENTS.TICKET_ESCALATED, {
+      await sendNotificationEmail("vendor", email, event, {
         recipientName: "there",
         ...details,
         ticketNumber: ticket.ticketNumber,

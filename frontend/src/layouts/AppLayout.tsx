@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { LogOut, Users, LayoutDashboard, Building2, AppWindow, Settings, Ticket, UserCheck, FileBarChart, ScrollText, UserCircle, Mail, ShieldCheck, Search, CalendarDays, AlertTriangle, Network, Timer } from "lucide-react";
+import { LogOut, Users, LayoutDashboard, Building2, AppWindow, Settings, Ticket, UserCheck, FileBarChart, ScrollText, UserCircle, Mail, ShieldCheck, Search, CalendarDays, AlertTriangle, Network, Timer, Workflow, CheckSquare, Zap, FormInput, Activity } from "lucide-react";
 import { NavLink, useNavigate } from "react-router-dom";
 import clsx from "clsx";
 import { useAuthStore } from "../store/auth.store";
@@ -22,6 +22,11 @@ const NAV_ITEMS = [
   { to: "/admin/business-calendars", label: "Business Calendars", icon: CalendarDays, permission: "CALENDAR_VIEW" },
   { to: "/admin/sla-policies", label: "SLA Policies", icon: Timer, permission: "SLA_VIEW" },
   { to: "/admin/support-routing", label: "Support Routing", icon: Network, permission: "SUPPORT_GROUP_VIEW" },
+  { to: "/admin/approvals", label: "Approvals", icon: CheckSquare, permission: "APPROVAL_VIEW" },
+  { to: "/admin/workflows", label: "Workflows", icon: Workflow, permission: "WORKFLOW_VIEW" },
+  { to: "/admin/rules", label: "Rules and Routing", icon: Zap, permission: "BUSINESS_RULE_VIEW" },
+  { to: "/admin/forms", label: "Forms and Fields", icon: FormInput, permission: "FORM_VIEW" },
+  { to: "/admin/workflow-monitoring", label: "Monitoring", icon: Activity, permission: "WORKFLOW_EXECUTION_VIEW" },
   { to: "/admin/reports", label: "Reports", icon: FileBarChart, permission: "REPORT_VIEW" },
   { to: "/admin/audit-log", label: "Audit Log", icon: ScrollText, permission: "AUDIT_VIEW" },
   { to: "/admin/email-templates", label: "Email Templates", icon: Mail, permission: "EMAIL_TEMPLATE_VIEW" },
@@ -61,7 +66,7 @@ export function AppLayout({ title, subtitle, actions, children }: { title: strin
     <div className="flex h-full">
       <aside className="flex w-56 shrink-0 flex-col border-r border-dark-200 bg-white dark:border-dark-700 dark:bg-dark-900">
         <div className="flex h-14 items-center px-4 text-lg font-semibold text-brand-600 dark:text-brand-400">ProzentServe</div>
-        <nav className="flex-1 space-y-1 px-2">
+        <nav className="flex-1 space-y-1 overflow-y-auto px-2">
           {NAV_ITEMS.filter((item) => !item.permission || user?.permissions.includes(item.permission)).map((item) => (
             <NavLink
               key={item.to}

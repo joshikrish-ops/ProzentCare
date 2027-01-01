@@ -155,6 +155,12 @@ export interface TicketDto extends TicketListItemDto {
   reopenedAt: string | null;
   /** Statuses this ticket may move to next; empty on a customer read. */
   allowedStatusIds: string[];
+  /** Sent back with workflow actions so a stale screen is rejected. */
+  version: number;
+  impact: string | null;
+  urgency: string | null;
+  priorityOverrideReason?: string | null;
+  customFields: { code: string; label: string; fieldType: string; value: unknown }[];
   attachments: TicketAttachmentDto[];
   history: TicketHistoryDto[];
   /** Public comments only on the customer portal; public comments AND internal notes on the support side — same field, different backend query. */
@@ -200,4 +206,6 @@ export interface StatusChangeDetails {
   resolutionVersion?: string;
   closureReason?: string;
   reopenReason?: string;
+  /** Recorded with the move; some workflow steps require it. */
+  comment?: string;
 }

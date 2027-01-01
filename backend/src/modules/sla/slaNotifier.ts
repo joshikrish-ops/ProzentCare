@@ -1,3 +1,5 @@
+import { publish } from "../workflow/outbox";
+import { tenantConnectionManager } from "../../database/tenant-connection-manager";
 import { In } from "typeorm";
 import { AppDataSource } from "../../database/data-source";
 import { Customer } from "../../entities/master/Customer";
@@ -62,6 +64,8 @@ export const slaNotifier = {
   /** Best-effort: a notification problem never disturbs the SLA state change that caused it. */
   async notify(customer: Customer, ticket: Ticket, notice: SlaNotice, detail: { slaType?: string; dueAt?: Date | null } = {}): Promise<void> {
     try {
+      const event = { warning: "SLA_WARNING", breach: "SLA_BREACHED", completed: "SLA_COMPLETED" }[notice as string];
+      if (event) await publish(await tenantConnectionManager.getConnection(customer), customer.id, event, ticket.id, { slaType: detail.slaType ?? null });
       const recipients = EMAILED.has(notice)
         ? await recipientsFor(ticket, notice === "breach")
         : notice === "started" || ticket.assignedTo

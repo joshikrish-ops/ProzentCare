@@ -30,7 +30,18 @@ import {
   resolveAssignableUser,
 } from "./referenceLookup";
 import { assertAllowedAttachment, assertContentMatchesType } from "./attachmentPolicy";
-import { isTransitionAllowed } from "./statusTransitions";
+import { Workflow } from "../../entities/master/Workflow";
+import { SupportTicketIndex } from "../../entities/master/SupportTicketIndex";
+import { WorkflowInstance } from "../../entities/tenant/WorkflowInstance";
+import type { TriggerSource } from "../../entities/tenant/WorkflowTransitionHistory";
+import { loadDefinition, resolveWorkflow } from "../workflow/definition";
+import { actorBlockReason, assertTicketVersion, ensureInstance, findTransition, guardBlockReason, pauseFlags, ticketSelectors, writeHistory } from "../workflow/runtime";
+import { formsService, loadValues, storeValues } from "../forms/forms.service";
+import { priorityMatrixService } from "../priority-matrix/priorityMatrix.service";
+import { ticketFacts } from "../workflow/conditions";
+import { runTicketHooks, transitionGateReason } from "../workflow/gates";
+import { dispatchOutbox, publish } from "../workflow/outbox";
+import { autoCloseService } from "../workflow/autoClose.service";
 import { sanitizeCommentHtml } from "../../utils/sanitizeComment";
 import { applicationsRepository } from "../applications/applications.repository";
 import { applicationModulesRepository } from "../application-modules/application-modules.repository";
@@ -78,6 +89,8 @@ export interface TicketActor {
   id: string;
   name: string;
   type: "tenant_user" | "vendor_user";
+  /** Present for vendor users, for checks made deeper than the route (priority override). */
+  permissions?: Set<string>;
 }
 
 /**
@@ -103,6 +116,20 @@ const ESCALATION_TRIGGER_LABELS: Record<EscalationTriggerType, string> = {
   BREACH_DURATION: "a prolonged SLA breach",
   MANUAL: "a manual escalation",
 };
+
+/** The actor recorded for transitions the system performs itself (PRD Phase 3 §9.1). */
+export const SYSTEM_ACTOR: TicketActor = { id: "system", name: "System", type: "vendor_user" };
+
+const SYSTEM_SOURCES: TriggerSource[] = ["CUSTOMER_REPLY", "ASSIGNMENT", "AUTO_CLOSE", "RULE", "APPROVAL"];
+
+export interface TransitionOptions {
+  /** What is driving the change; defaults to the actor (user or customer). */
+  source?: TriggerSource;
+  /** The ticket version the caller last saw. */
+  expectedVersion?: number;
+  /** PRD §19 — bypass the transition table and guards. Permissions, mandatory fields and approvals still apply. */
+  override?: { reason: string };
+}
 
 export interface RequestMeta {
   ipAddress?: string | null;
@@ -230,11 +257,22 @@ async function actorName(ds: DataSource | EntityManager, id: string | null | und
   return person ? `${person.firstName} ${person.lastName}` : null;
 }
 
-async function allowedStatusIds(currentStatusId: string): Promise<string[]> {
-  const repo = AppDataSource.getRepository(Status);
-  const [current, active] = await Promise.all([repo.findOne({ where: { id: currentStatusId } }), repo.find({ where: { status: "active" } })]);
-  if (!current) return [];
-  return active.filter((s) => isTransitionAllowed(current.code, s.code)).map((s) => s.id);
+/** The statuses the ticket's own workflow (or, before it has one, the workflow it would get) allows next. */
+async function allowedStatusIds(ds: DataSource | EntityManager, ticket: Ticket): Promise<string[]> {
+  const instance = await ds.getRepository(WorkflowInstance).findOneBy({ ticketId: ticket.id });
+  let versionId = instance?.workflowVersionId;
+  if (!versionId) {
+    const index = await AppDataSource.getRepository(SupportTicketIndex).findOne({ where: { ticketId: ticket.id } });
+    const workflow: Workflow = await resolveWorkflow(ticketSelectors(ticket, index?.customerId ?? ""));
+    versionId = workflow.activeVersionId!;
+  }
+  const definition = await loadDefinition(versionId);
+  const from = definition.states.find((s) => s.statusId === ticket.statusId);
+  if (!from) return [];
+  const targets = new Set(definition.transitions.filter((t) => t.isActive && t.fromStateId === from.id).map((t) => t.toStateId));
+  const ids = definition.states.filter((s) => targets.has(s.id)).map((s) => s.statusId);
+  const active = await AppDataSource.getRepository(Status).find({ where: { status: "active" } });
+  return active.filter((s) => ids.includes(s.id)).map((s) => s.id);
 }
 
 /** PRD §67 — a closed ticket is read-only until it is reopened. Internal notes and privileged attachment removal stay available. */
@@ -319,7 +357,7 @@ async function composeFullDto(
   // *existence* of a note did. Filtered at the query-result layer, same as
   // comments, rather than trusting every future caller to filter it in the
   // frontend.
-  const visibleHistory = opts.includeInternal ? history : history.filter((h) => !h.eventType.startsWith("internal_note_"));
+  const visibleHistory = opts.includeInternal ? history : history.filter((h) => !h.eventType.startsWith("internal_"));
 
   const historyDtos: TicketHistoryDto[] = visibleHistory.map((h) => ({
     id: h.id,
@@ -393,7 +431,12 @@ async function composeFullDto(
     closedByName: await actorName(ds, ticket.closedBy),
     reopenReason: ticket.reopenReason ?? null,
     reopenedAt: ticket.reopenedAt ?? null,
-    allowedStatusIds: opts.includeInternal ? await allowedStatusIds(ticket.statusId) : [],
+    allowedStatusIds: opts.includeInternal ? await allowedStatusIds(ds, ticket) : [],
+    version: ticket.version,
+    impact: ticket.impact ?? null,
+    urgency: ticket.urgency ?? null,
+    priorityOverrideReason: opts.includeInternal ? (ticket.priorityOverrideReason ?? null) : null,
+    customFields: await formsService.ticketValues(ds as DataSource, ticket.id, !opts.includeInternal),
     attachments: attachmentDtos,
     history: historyDtos,
     comments: commentDtos,
@@ -544,7 +587,30 @@ export const ticketsService = {
       assertContentMatchesType(file.originalname, file.buffer);
     }
 
-    const refs = await resolveTicketReferences(input);
+    // PRD Phase 3 §10B — the matrix sets the priority before the SLA is selected.
+    const matrixPriority = await priorityMatrixService.priorityFor(customer.id, input.impact, input.urgency);
+    let overrideReason: string | null = null;
+    if (matrixPriority) {
+      const wantsOther = actor.type === "vendor_user" && input.priorityId && input.priorityId !== matrixPriority.id && input.priorityOverrideReason;
+      if (wantsOther && !actor.permissions?.has(PERMISSIONS.PRIORITY_OVERRIDE)) {
+        throw AppError.forbidden("FORBIDDEN", `Missing required permission(s): ${PERMISSIONS.PRIORITY_OVERRIDE}`);
+      }
+      if (wantsOther) overrideReason = input.priorityOverrideReason!;
+      else input = { ...input, priorityId: matrixPriority.id };
+    } else if ((await priorityMatrixService.effective(customer.id)).enabled) {
+      throw AppError.badRequest("IMPACT_URGENCY_REQUIRED", "Choose the impact and urgency");
+    }
+    if (!input.priorityId) throw AppError.badRequest("PRIORITY_REQUIRED", "Priority is required");
+
+    const refs = await resolveTicketReferences({ ...input, priorityId: input.priorityId! });
+    const custom = await formsService.validate(
+      "CREATE",
+      { customerId: customer.id, applicationId: refs.application.id, ticketTypeId: refs.ticketType.id, categoryId: refs.category?.id ?? null },
+      input.customFields ?? {},
+      { ...input, statusId: refs.initialStatus.id, userRole: actor.type },
+      {},
+      actor.type === "tenant_user",
+    );
     const ticketNumber = await ticketNumberService.next();
 
     // Sprint 21 SLA Engine (development plan §2): resolve which active
@@ -625,6 +691,9 @@ export const ticketsService = {
         businessProcess: input.businessProcess ?? null,
         desiredResolutionDate: input.desiredResolutionDate ?? null,
         createdBy: actor.id,
+        impact: input.impact ?? null,
+        urgency: input.urgency ?? null,
+        priorityOverrideReason: overrideReason,
         // Sprint 21 SLA Engine — set together with the ticket's own insert
         // (not a follow-up UPDATE) since `resolvedSla` is already known by
         // this point. `null` on all three when no policy resolved, which
@@ -634,12 +703,15 @@ export const ticketsService = {
         slaResolutionState: resolvedSla ? "NOT_STARTED" : "NOT_ASSIGNED",
       });
       t = await ticketsRepository.save(manager, t);
+      await storeValues(manager, t.id, custom.values, custom.versionId);
+      if (overrideReason) await recordChange(manager, t, "internal_routing", `Priority set by override: ${overrideReason}`.slice(0, 255), actor, "PRIORITY_OVERRIDDEN", matrixPriority!.name, refs.priority.name, meta);
 
       // Round-2 gap-fix (Tier 2 #5) — was a direct `saveHistory()` call (no
       // `audit_logs` row, so PRD §33's required IP/User-Agent fields never
       // existed for ticket creation); now goes through the same
       // `recordChange()` every other mutation uses.
       await recordChange(manager, t, "created", `Ticket ${t.ticketNumber} created`, actor, "TICKET_CREATED", null, null, meta);
+      await publish(manager, customer.id, "TICKET_CREATED", t.id, { actorId: actor.id });
 
       if (files.length > 0) {
         await persistAttachments(manager, customer, t, files, actor, meta);
@@ -763,8 +835,18 @@ export const ticketsService = {
     // PRD US-031 (Sprint 8) — best-effort, never fails ticket creation itself.
     await notificationService.onTicketCreated(ds, customer, ticket, actor.id);
 
-    const freshRefs = await batchResolveReferences(referenceIdsFor([ticket]), assigneeIdsFor([ticket]));
-    return composeFullDto(ds, ticket, freshRefs, { includeInternal: false });
+    // Pin the ticket to its workflow version now (PRD Phase 3 §8.3).
+    try {
+      await ensureInstance(ds, customer.id, ticket);
+    } catch (err) {
+      logger.error("Workflow instance creation failed; it will be retried on first use", { ticketId: ticket.id, error: err instanceof Error ? err.message : err });
+    }
+    await runTicketHooks(ds, customer, ticket.id, "TICKET_CREATED");
+    await dispatchOutbox(ds, customer);
+
+    const created = (await ticketsRepository.findById(ds, ticket.id))!;
+    const freshRefs = await batchResolveReferences(referenceIdsFor([created]), assigneeIdsFor([created]));
+    return composeFullDto(ds, created, freshRefs, { includeInternal: false });
   },
 
   /**
@@ -975,8 +1057,37 @@ export const ticketsService = {
     if (input.businessProcess !== undefined) ticket.businessProcess = input.businessProcess;
     if (input.desiredResolutionDate !== undefined) ticket.desiredResolutionDate = input.desiredResolutionDate;
 
+    // Changing impact or urgency re-applies the matrix; no new SLA cycle (§10B).
+    let newPriority: Awaited<ReturnType<typeof priorityMatrixService.priorityFor>> = null;
+    if (input.impact !== undefined || input.urgency !== undefined) {
+      const impact = input.impact !== undefined ? input.impact : ticket.impact;
+      const urgency = input.urgency !== undefined ? input.urgency : ticket.urgency;
+      const changed = impact !== ticket.impact || urgency !== ticket.urgency;
+      ticket.impact = impact ?? null;
+      ticket.urgency = urgency ?? null;
+      const priority = changed ? await priorityMatrixService.priorityFor(customer.id, impact, urgency) : null;
+      if (priority && priority.id !== ticket.priorityId) {
+        newPriority = priority;
+        ticket.priorityId = priority.id;
+        ticket.priorityOverrideReason = null;
+      }
+    }
+    const custom = input.customFields
+      ? await formsService.validate(
+          "UPDATE",
+          { customerId: customer.id, applicationId: ticket.applicationId, ticketTypeId: ticket.ticketTypeId, categoryId: ticket.categoryId },
+          input.customFields,
+          { ...ticketFacts(ticket), userRole: actor.type },
+          await loadValues(ds, ticket.id),
+          false,
+        )
+      : null;
+
     const saved = await ds.transaction(async (manager) => {
       const t = await ticketsRepository.save(manager, ticket);
+      if (custom) await storeValues(manager, t.id, custom.values, custom.versionId);
+      await publish(manager, customer.id, "TICKET_UPDATED", t.id, { actorId: actor.id });
+      if (newPriority) await publish(manager, customer.id, "PRIORITY_CHANGED", t.id, { priorityId: newPriority.id });
       await recordChange(manager, t, "updated", `Ticket ${t.ticketNumber} details updated`, actor, "TICKET_UPDATED", null, null, meta);
       return t;
     });
@@ -1006,6 +1117,9 @@ export const ticketsService = {
     if (Object.keys(indexPatch).length > 0) {
       await supportTicketIndexService.patch(saved.id, indexPatch);
     }
+    if (newPriority) await supportTicketIndexService.patch(saved.id, { priorityId: newPriority.id, priorityCode: newPriority.code });
+    await runTicketHooks(ds, customer, saved.id, "TICKET_UPDATED");
+    await dispatchOutbox(ds, customer);
 
     const refs = await batchResolveReferences(referenceIdsFor([saved]), assigneeIdsFor([saved]));
     return composeFullDto(ds, saved, refs, { includeInternal: true });
@@ -1035,9 +1149,10 @@ export const ticketsService = {
     const previousName = previousAssignee ? `${previousAssignee.firstName} ${previousAssignee.lastName}` : null;
     const newName = newAssignee ? `${newAssignee.firstName} ${newAssignee.lastName}` : null;
 
-    const saved = await ds.transaction(async (manager) => {
+    let saved = await ds.transaction(async (manager) => {
       const t = await ticketsRepository.save(manager, ticket);
       await recordChange(manager, t, eventType, description, actor, previousAssigneeId ? "TICKET_REASSIGNED" : "TICKET_ASSIGNED", previousName, newName, meta);
+      await publish(manager, customer.id, "ASSIGNMENT_CHANGED", t.id, { assigneeId: newAssignee?.id ?? null });
       return t;
     });
 
@@ -1047,9 +1162,85 @@ export const ticketsService = {
     if (newAssignee) {
       await notificationService.onTicketAssigned(ds, customer, saved, newAssignee, Boolean(previousAssigneeId));
     }
+    // PRD Phase 3 §9.5 — a first assignment moves New/Open/Reopened to Assigned.
+    if (newAssignee && !previousAssigneeId) {
+      await ticketsService.moveToAssigned(ds, customer, saved.id, meta);
+      saved = (await ticketsRepository.findById(ds, saved.id))!;
+    }
+    await dispatchOutbox(ds, customer);
 
     const refs = await batchResolveReferences(referenceIdsFor([saved]), assigneeIdsFor([saved]));
     return composeFullDto(ds, saved, refs, { includeInternal: true });
+  },
+
+  /** A history and audit entry for something that happened around a ticket (approval, routing, link). Hidden from customers. */
+  async recordEvent(ds: DataSource, ticketId: string, kind: "approval" | "routing" | "link", description: string, actor: TicketActor, action: string): Promise<void> {
+    const ticket = await ticketsRepository.findById(ds, ticketId);
+    if (ticket) await recordChange(ds, ticket, `internal_${kind}`, description.slice(0, 255), actor, action, null, description.slice(0, 255), {});
+  },
+
+  /**
+   * Applies a routing rule's outcome: group, optional engineer, history and
+   * index. SLA timers are deliberately untouched (§11.5). Returns false when
+   * nothing changed.
+   */
+  async applyRouting(
+    ds: DataSource,
+    customer: Customer,
+    ticketId: string,
+    target: { group: SupportGroup | null; assignee: User | null; reason: string; notify: boolean },
+  ): Promise<boolean> {
+    const ticket = await ticketsRepository.findById(ds, ticketId);
+    if (!ticket) return false;
+    const groupId = target.group?.id ?? ticket.supportGroupId ?? null;
+    const assigneeId = target.assignee?.id ?? null;
+    if (groupId === (ticket.supportGroupId ?? null) && assigneeId === (ticket.assignedTo ?? null)) return false;
+
+    const firstAssignment = !ticket.assignedTo && Boolean(assigneeId);
+    ticket.supportGroupId = groupId;
+    if (target.group) ticket.supportLevelId = target.group.supportLevel.id;
+    ticket.assignedTo = assigneeId;
+    const who = target.assignee ? `${target.assignee.firstName} ${target.assignee.lastName}` : "the queue";
+    await ds.transaction(async (manager) => {
+      const t = await ticketsRepository.save(manager, ticket);
+      const group = target.group ? ` (${target.group.name})` : "";
+      await recordChange(manager, t, "internal_routing", `Routed to ${who}${group}: ${target.reason}`.slice(0, 255), SYSTEM_ACTOR, "TICKET_ROUTED", null, who, {});
+      await publish(manager, customer.id, "ASSIGNMENT_CHANGED", t.id, { assigneeId, supportGroupId: groupId });
+    });
+    await supportTicketIndexService.patch(ticket.id, { assigneeId, assigneeName: target.assignee ? who : null });
+    if (target.notify && target.assignee) await notificationService.onTicketAssigned(ds, customer, ticket, target.assignee, false);
+    else if (target.notify && target.group) {
+      const members = await supportGroupsRepository.listMembers(target.group.id);
+      await notificationService.notifyUsers(
+        ds,
+        customer,
+        ticket,
+        "WORKFLOW_NOTICE",
+        { vendorUserIds: members.map((m) => m.user.id) },
+        `${ticket.ticketNumber} routed to ${target.group.name}`,
+        `Ticket ${ticket.ticketNumber} is waiting in the ${target.group.name} queue.`,
+        { noticeTitle: "a ticket in your queue", noticeMessage: `It is waiting in the ${target.group.name} queue.` },
+      );
+    }
+    if (firstAssignment) await ticketsService.moveToAssigned(ds, customer, ticket.id, {});
+    return true;
+  },
+
+  /** Performs whichever automatic steps the workflow publishes towards Assigned; does nothing otherwise. */
+  async moveToAssigned(ds: DataSource, customer: Customer, ticketId: string, meta: RequestMeta): Promise<void> {
+    for (const [from, to] of [["NEW", "OPEN"], ["OPEN", "ASSIGNED"], ["REOPENED", "ASSIGNED"]]) {
+      const ticket = await ticketsRepository.findById(ds, ticketId);
+      if (!ticket) return;
+      if ((await resolveStatusById(ticket.statusId)).code !== from) continue;
+      const target = await AppDataSource.getRepository(Status).findOne({ where: { code: to, status: "active" } });
+      if (!target) return;
+      try {
+        await ticketsService.changeStatus(ds, customer, ticketId, target.id, SYSTEM_ACTOR, new Set(), meta, {}, { source: "ASSIGNMENT" });
+      } catch (err) {
+        logger.info("Assignment did not change the status", { ticketId, to, reason: err instanceof Error ? err.message : err });
+        return;
+      }
+    }
   },
 
   /**
@@ -1069,9 +1260,17 @@ export const ticketsService = {
     actorPermissions: Set<string>,
     meta: RequestMeta,
     details: StatusChangeDetails = {},
+    options: TransitionOptions = {},
   ): Promise<TicketDto> {
     const ticket = await ticketsRepository.findById(ds, ticketId);
     if (!ticket) throw AppError.notFound("TICKET_NOT_FOUND", "Ticket not found");
+
+    if (options.expectedVersion !== undefined && options.expectedVersion !== ticket.version) {
+      throw AppError.conflict("TICKET_VERSION_CONFLICT", "This ticket changed since you opened it. Refresh and try again.");
+    }
+    const loadedVersion = ticket.version;
+    const source: TriggerSource = options.override ? "OVERRIDE" : options.source ?? (actor.type === "tenant_user" ? "CUSTOMER" : "USER");
+    const isSystem = SYSTEM_SOURCES.includes(source);
 
     const [currentStatus, targetStatus] = await Promise.all([resolveStatusById(ticket.statusId), resolveStatusById(statusId)]);
     if (currentStatus.id === targetStatus.id) throw AppError.badRequest("STATUS_UNCHANGED", "Ticket is already in the selected status");
@@ -1096,12 +1295,37 @@ export const ticketsService = {
       eventType = "status_changed";
       auditAction = "TICKET_STATUS_CHANGED";
     }
-    requireOneOf(actorPermissions, [requiredPermission]);
+    // System transitions carry no user permission (§9.1); everyone else needs it, override included.
+    if (!isSystem) requireOneOf(actorPermissions, [requiredPermission]);
 
-    // PRD §66 — checked after the permission, so a caller without the right
-    // to make this kind of change learns nothing about the workflow.
-    if (!isTransitionAllowed(currentStatus.code, targetStatus.code)) {
-      throw AppError.badRequest("INVALID_STATUS_TRANSITION", `A ticket cannot move from ${currentStatus.name} to ${targetStatus.name}`);
+    // Checked after the permission, so a caller without the right to make
+    // this kind of change learns nothing about the workflow.
+    const instance = await ensureInstance(ds, customer.id, ticket);
+    const definition = await loadDefinition(instance.workflowVersionId);
+    const transition = findTransition(definition, currentStatus.id, targetStatus.id);
+    const history = {
+      instance,
+      transitionId: transition?.id ?? null,
+      fromStatusId: currentStatus.id,
+      toStatusId: targetStatus.id,
+      actorId: actor.id,
+      actorName: actor.name,
+      source,
+    };
+    const reject = async (error: AppError) => {
+      await writeHistory(ds, { ...history, result: "REJECTED", detail: error.message });
+      return error;
+    };
+
+    await publish(ds, customer.id, "STATUS_TRANSITION_REQUESTED", ticket.id, { fromStatusId: currentStatus.id, toStatusId: targetStatus.id, source });
+    if (options.override) {
+      if (!definition.version.allowOverride) throw await reject(AppError.forbidden("OVERRIDE_NOT_ALLOWED", "This workflow does not permit an override"));
+    } else {
+      if (!transition) {
+        throw await reject(AppError.badRequest("INVALID_STATUS_TRANSITION", `A ticket cannot move from ${currentStatus.name} to ${targetStatus.name}`));
+      }
+      const blocked = await actorBlockReason(transition, isSystem ? { kind: "system" } : actor.type === "tenant_user" ? { kind: "customer" } : { kind: "vendor", id: actor.id });
+      if (blocked) throw await reject(AppError.forbidden("TRANSITION_NOT_ALLOWED", blocked));
     }
     // PRD §67/§68 — what each kind of transition must record.
     const isResolving = targetStatus.isResolved && !currentStatus.isResolved;
@@ -1157,13 +1381,44 @@ export const ticketsService = {
       ticket.reopenedAt = new Date();
     }
 
-    const reason = eventType === "reopened" ? details.reopenReason : targetStatus.isClosed ? details.closureReason : undefined;
+    if (transition && !options.override) {
+      const blocked = await guardBlockReason(transition, ticket, { ...details }, await loadValues(ds, ticket.id));
+      if (blocked) throw await reject(AppError.badRequest("TRANSITION_GUARD_FAILED", blocked));
+    }
+    // Approvals can never be skipped, by override included (§19).
+    const gate = await transitionGateReason({ ds, customer, ticket, definition, transition, fromStatusId: currentStatus.id, targetStatusId: targetStatus.id, override: Boolean(options.override) });
+    if (gate) throw await reject(AppError.badRequest("APPROVAL_REQUIRED", gate));
+
+    // A published closure or transition form applies to this change too (§14.1).
+    const formContext = targetStatus.isClosed ? "CLOSURE" : "TRANSITION";
+    const formScope = { customerId: customer.id, applicationId: ticket.applicationId, ticketTypeId: ticket.ticketTypeId, categoryId: ticket.categoryId };
+    const custom =
+      !isSystem && actor.type === "vendor_user"
+        ? await formsService.validate(formContext, formScope, details.customFields ?? {}, { ...ticketFacts(ticket), userRole: actor.type }, await loadValues(ds, ticket.id), false)
+        : null;
+
+    const reason = options.override ? `Override: ${options.override.reason}` : eventType === "reopened" ? details.reopenReason : targetStatus.isClosed ? details.closureReason : undefined;
+    const historyReason = reason ?? details.comment;
     // `ticket_history.description` is a varchar(255) column.
     const description = `Status changed from ${currentStatus.name} to ${targetStatus.name}${reason ? `: ${reason}` : ""}`.slice(0, 255);
 
+    const state = definition.states.find((s) => s.statusId === targetStatus.id);
     const saved = await ds.transaction(async (manager) => {
+      await assertTicketVersion(manager, ticket.id, loadedVersion);
       const t = await ticketsRepository.save(manager, ticket);
-      await recordChange(manager, t, eventType, description, actor, auditAction, currentStatus.name, targetStatus.name, meta);
+      if (custom) await storeValues(manager, t.id, custom.values, custom.versionId);
+      await recordChange(manager, t, eventType, description, actor, options.override ? "WORKFLOW_OVERRIDDEN" : auditAction, currentStatus.name, targetStatus.name, meta);
+      const finished = Boolean(state?.isTerminal);
+      await manager.getRepository(WorkflowInstance).update(instance.id, {
+        currentStateId: state?.id ?? null,
+        instanceStatus: finished ? "COMPLETED" : "ACTIVE",
+        completedAt: finished ? new Date() : null,
+        lastTransitionAt: new Date(),
+      });
+      await writeHistory(manager, { ...history, reason: historyReason });
+      const data = { fromStatusId: currentStatus.id, toStatusId: targetStatus.id, toStatusCode: targetStatus.code, source };
+      await publish(manager, customer.id, "STATUS_CHANGED", t.id, data);
+      if (eventType !== "status_changed") await publish(manager, customer.id, `TICKET_${eventType.toUpperCase()}`, t.id, data);
       return t;
     });
 
@@ -1188,14 +1443,11 @@ export const ticketsService = {
         logger.error("SLA reopen-cycle handling failed", { ticketId: saved.id, error: err instanceof Error ? err.message : err });
       }
     } else {
-      const pausing = {
-        response: targetStatus.pausesResponseSla && !currentStatus.pausesResponseSla,
-        resolution: targetStatus.pausesSla && !currentStatus.pausesSla,
-      };
-      const resuming = {
-        response: !targetStatus.pausesResponseSla && currentStatus.pausesResponseSla,
-        resolution: !targetStatus.pausesSla && currentStatus.pausesSla,
-      };
+      // A workflow state may override the status's pause flags (PRD Phase 3 §15).
+      const before = pauseFlags(definition, currentStatus);
+      const after = pauseFlags(definition, targetStatus);
+      const pausing = { response: after.response && !before.response, resolution: after.resolution && !before.resolution };
+      const resuming = { response: !after.response && before.response, resolution: !after.resolution && before.resolution };
       if (resuming.response || resuming.resolution) {
         try {
           await slaLifecycleService.resume(ds, saved, new Date(), resuming);
@@ -1219,6 +1471,10 @@ export const ticketsService = {
         }
       }
     }
+
+    await autoCloseService.onStatusChanged(ds, customer, saved, currentStatus, targetStatus);
+    await runTicketHooks(ds, customer, saved.id, "STATUS_CHANGED", { fromStatusId: currentStatus.id, toStatusId: targetStatus.id });
+    await dispatchOutbox(ds, customer);
 
     const refs = await batchResolveReferences(referenceIdsFor([saved]), assigneeIdsFor([saved]));
     return composeFullDto(ds, saved, refs, { includeInternal: true });
@@ -1282,7 +1538,7 @@ export const ticketsService = {
   },
 
   /** PRD §25.3 "Change Priority". */
-  async changePriority(ds: DataSource, ticketId: string, priorityId: string, actor: TicketActor, meta: RequestMeta): Promise<TicketDto> {
+  async changePriority(ds: DataSource, customer: Customer, ticketId: string, priorityId: string, actor: TicketActor, meta: RequestMeta, reason?: string): Promise<TicketDto> {
     const ticket = await ticketsRepository.findById(ds, ticketId);
     if (!ticket) throw AppError.notFound("TICKET_NOT_FOUND", "Ticket not found");
     await assertNotClosed(ticket);
@@ -1290,23 +1546,32 @@ export const ticketsService = {
     const [currentPriority, targetPriority] = await Promise.all([resolvePriorityById(ticket.priorityId), resolvePriorityById(priorityId)]);
     if (currentPriority.id === targetPriority.id) throw AppError.badRequest("PRIORITY_UNCHANGED", "Ticket already has the selected priority");
 
+    // With the matrix on, a manual change is an override: it needs the permission and a reason.
+    const matrixPriority = await priorityMatrixService.priorityFor(customer.id, ticket.impact, ticket.urgency);
+    if (matrixPriority && matrixPriority.id !== targetPriority.id && actor.id !== SYSTEM_ACTOR.id) {
+      if (!actor.permissions?.has(PERMISSIONS.PRIORITY_OVERRIDE)) throw AppError.forbidden("FORBIDDEN", `Missing required permission(s): ${PERMISSIONS.PRIORITY_OVERRIDE}`);
+      if (!reason) throw AppError.badRequest("OVERRIDE_REASON_REQUIRED", "Give a reason for overriding the priority matrix");
+    }
     ticket.priorityId = targetPriority.id;
+    ticket.priorityOverrideReason = matrixPriority && matrixPriority.id !== targetPriority.id ? (reason ?? null) : null;
     const description = `Priority changed from ${currentPriority.name} to ${targetPriority.name}`;
 
     const saved = await ds.transaction(async (manager) => {
       const t = await ticketsRepository.save(manager, ticket);
       await recordChange(manager, t, "priority_changed", description, actor, "TICKET_PRIORITY_CHANGED", currentPriority.name, targetPriority.name, meta);
+      await publish(manager, customer.id, "PRIORITY_CHANGED", t.id, { priorityId: targetPriority.id });
       return t;
     });
 
     await supportTicketIndexService.patch(ticket.id, { priorityId: targetPriority.id, priorityCode: targetPriority.code });
+    await dispatchOutbox(ds, customer);
 
     const refs = await batchResolveReferences(referenceIdsFor([saved]), assigneeIdsFor([saved]));
     return composeFullDto(ds, saved, refs, { includeInternal: true });
   },
 
   /** PRD §25.3 "Change Severity". */
-  async changeSeverity(ds: DataSource, ticketId: string, severityId: string, actor: TicketActor, meta: RequestMeta): Promise<TicketDto> {
+  async changeSeverity(ds: DataSource, customer: Customer, ticketId: string, severityId: string, actor: TicketActor, meta: RequestMeta): Promise<TicketDto> {
     const ticket = await ticketsRepository.findById(ds, ticketId);
     if (!ticket) throw AppError.notFound("TICKET_NOT_FOUND", "Ticket not found");
     await assertNotClosed(ticket);
@@ -1320,10 +1585,12 @@ export const ticketsService = {
     const saved = await ds.transaction(async (manager) => {
       const t = await ticketsRepository.save(manager, ticket);
       await recordChange(manager, t, "severity_changed", description, actor, "TICKET_SEVERITY_CHANGED", currentSeverity.name, targetSeverity.name, meta);
+      await publish(manager, customer.id, "SEVERITY_CHANGED", t.id, { severityId: targetSeverity.id });
       return t;
     });
 
     await supportTicketIndexService.patch(ticket.id, { severityId: targetSeverity.id, severityCode: targetSeverity.code });
+    await dispatchOutbox(ds, customer);
 
     const refs = await batchResolveReferences(referenceIdsFor([saved]), assigneeIdsFor([saved]));
     return composeFullDto(ds, saved, refs, { includeInternal: true });
@@ -1409,6 +1676,7 @@ export const ticketsService = {
         }),
       );
       await recordChange(manager, t, "escalated", description, actor, isAutomatic ? "TICKET_AUTO_ESCALATED" : "TICKET_ESCALATED", previousGroup?.name ?? null, targetGroup.name, meta);
+      await publish(manager, customer.id, "TICKET_ESCALATED", t.id, { supportGroupId: targetGroup.id });
       return t;
     });
 
@@ -1441,7 +1709,7 @@ export const ticketsService = {
     const ruleEmails = firingRule?.notifyEmails
       ? firingRule.notifyEmails.split(",").map((e) => e.trim()).filter(Boolean)
       : [];
-    await notificationService.onTicketEscalated(ds, customer, saved, targetGroup.name, activeMembers, ESCALATION_TRIGGER_LABELS[origin.triggerType], ruleEmails, notes);
+    await notificationService.onTicketEscalated(ds, customer, saved, targetGroup.name, activeMembers, ESCALATION_TRIGGER_LABELS[origin.triggerType], ruleEmails, notes, origin.triggerType === "MANUAL");
 
     const refs = await batchResolveReferences(referenceIdsFor([saved]), assigneeIdsFor([saved]));
     return composeFullDto(ds, saved, refs, { includeInternal: true });
@@ -1586,6 +1854,11 @@ export const ticketsService = {
         null,
         meta,
       );
+      if (!input.isInternal) {
+        const data = { commentId: c.id, authorType: actor.type };
+        await publish(manager, customer.id, "COMMENT_ADDED", ticket.id, data);
+        if (actor.type === "tenant_user") await publish(manager, customer.id, "CUSTOMER_RESPONDED", ticket.id, data);
+      }
 
       return c;
     });
@@ -1613,6 +1886,8 @@ export const ticketsService = {
         logger.error("SLA response-completion failed", { ticketId: ticket.id, error: err instanceof Error ? err.message : err });
       }
     }
+    if (!input.isInternal && actor.type === "tenant_user") await ticketsService.onCustomerReply(ds, customer, ticket.id, meta);
+    await dispatchOutbox(ds, customer);
 
     return {
       id: saved.id,
@@ -1635,6 +1910,21 @@ export const ticketsService = {
    * text itself, re-sanitized the same way `addComment` sanitizes on
    * create.
    */
+  /** PRD Phase 3 §9.4/§9.6 — a reply resumes a ticket waiting on the customer, and stops an auto-close countdown. */
+  async onCustomerReply(ds: DataSource, customer: Customer, ticketId: string, meta: RequestMeta): Promise<void> {
+    const ticket = await ticketsRepository.findById(ds, ticketId);
+    if (!ticket) return;
+    await autoCloseService.cancel(ds, ticketId);
+    if ((await resolveStatusById(ticket.statusId)).code !== "PENDING_CUSTOMER") return;
+    const target = await AppDataSource.getRepository(Status).findOne({ where: { code: "IN_PROGRESS", status: "active" } });
+    if (!target) return;
+    try {
+      await ticketsService.changeStatus(ds, customer, ticketId, target.id, SYSTEM_ACTOR, new Set(), meta, {}, { source: "CUSTOMER_REPLY" });
+    } catch (err) {
+      logger.warn("Customer reply did not resume the ticket", { ticketId, reason: err instanceof Error ? err.message : err });
+    }
+  },
+
   async updateComment(
     ds: DataSource,
     ticketId: string,

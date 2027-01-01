@@ -30,6 +30,12 @@ export const NOTIFICATION_EVENTS = {
   ACCOUNT_SETUP: "ACCOUNT_SETUP",
   /** Sprint 25 (Automatic Escalation) — a ticket is routed to a new support group, whether triggered manually (Sprint 24) or automatically by an `EscalationRule` reacting to an SLA warning/breach. Recipients are the target group's members, not a single assignee — see `notification.service.ts`'s `onTicketEscalated`. */
   TICKET_ESCALATED: "TICKET_ESCALATED",
+  MANUAL_ESCALATION: "MANUAL_ESCALATION",
+  AUTO_CLOSE_SCHEDULED: "AUTO_CLOSE_SCHEDULED",
+  APPROVAL_REQUESTED: "APPROVAL_REQUESTED",
+  APPROVAL_REMINDER: "APPROVAL_REMINDER",
+  APPROVAL_DECIDED: "APPROVAL_DECIDED",
+  WORKFLOW_NOTICE: "WORKFLOW_NOTICE",
   SLA_STARTED: "SLA_STARTED",
   SLA_WARNING: "SLA_WARNING",
   SLA_CRITICAL_WARNING: "SLA_CRITICAL_WARNING",

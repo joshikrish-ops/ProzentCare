@@ -3,6 +3,8 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useNavigate } from "react-router-dom";
+import { CreateExtras, useCreateExtras } from "../../components/phase3/CreateExtras";
+import { p3, type Json } from "../../services/phase3.service";
 import { Paperclip, Upload, X } from "lucide-react";
 import { AppLayout } from "../../layouts/AppLayout";
 import { Button } from "../../components/ui/Button";
@@ -41,7 +43,7 @@ const schema = z.object({
   categoryId: z.string().optional(),
   summary: z.string().min(1, "Summary is required").max(255),
   description: z.string().min(1, "Description is required"),
-  priorityId: z.string().min(1, "Priority is required"),
+  priorityId: z.string().optional(),
   severityId: z.string().min(1, "Severity is required"),
   expectedResult: z.string().optional(),
   actualResult: z.string().optional(),
@@ -61,6 +63,8 @@ const schema = z.object({
   ...contextFieldsShape,
 });
 type FormValues = z.infer<typeof schema>;
+
+const loadForm = (q: Json) => p3.get<Json>("/ticket-forms/resolve", { ...q, context: "CREATE" });
 
 /**
  * Round-3 gap-fix (finding #3, Sprint 18) — PRD §4 grants Support
@@ -88,10 +92,12 @@ export function CreateTicketPage() {
     handleSubmit,
     watch,
     setValue,
+    setError,
     formState: { errors, isSubmitting },
   } = useForm<FormValues>({ resolver: zodResolver(schema) });
 
   const applicationId = watch("applicationId");
+  const extras = useCreateExtras(watch("customerId") ? loadForm : null, { customerId: watch("customerId"), applicationId, ticketTypeId: watch("ticketTypeId"), categoryId: watch("categoryId") });
 
   useEffect(() => {
     (async () => {
@@ -167,12 +173,17 @@ export function CreateTicketPage() {
 
   const onSubmit = async (values: FormValues) => {
     const { customerId, ...rest } = values;
+    if (!extras.state.matrix && !rest.priorityId) {
+      setError("priorityId", { message: "Priority is required" });
+      return;
+    }
     try {
       const ticket = await supportTicketsService.create(
         customerId,
         {
           ...rest,
           usersAffected: rest.usersAffected ? Number(rest.usersAffected) : undefined,
+          ...extras.payload(values),
         },
         files,
       );
@@ -326,6 +337,8 @@ export function CreateTicketPage() {
             {errors.description && <p className="text-sm text-red-600 dark:text-red-400">{errors.description.message}</p>}
           </div>
         </section>
+
+        <CreateExtras extras={extras} facts={watch()} allowOverride={true} />
 
         {/* Defect Info */}
         <section className="flex flex-col gap-4 rounded-lg border border-dark-200 bg-white p-5 dark:border-dark-700 dark:bg-dark-900">

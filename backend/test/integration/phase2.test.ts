@@ -67,6 +67,7 @@ describe("Phase 2: SLA management and escalation", () => {
       (await post("/support-groups", { name: unique(`${level}grp`), supportLevelId: levels.find((l) => l.code === level)!.id })).body.data.id;
     l1Group = await group("L1");
     l2Group = await group("L2");
+    for (const id of [l1Group, l2Group]) expect((await post(`/support-groups/${id}/members`, { userId: admin.userId })).status).toBe(201);
   });
 
   afterAll(async () => {
@@ -132,6 +133,9 @@ describe("Phase 2: SLA management and escalation", () => {
     const escalated = await patch(support("/escalate"), { targetSupportGroupId: l1Group, notes: "INTERNAL-REASON needs triage" });
     expect(escalated.status).toBe(200);
     expect(escalated.body.data.escalations[0].escalatedByName).toBeTruthy();
+    const manual = await AppDataSource.getRepository(Notification).find({ where: { ticketId, type: "MANUAL_ESCALATION" } });
+    expect(manual.length).toBeGreaterThan(0);
+    expect(await AppDataSource.getRepository(Notification).find({ where: { ticketId, type: "TICKET_ESCALATED" } })).toHaveLength(0);
 
     const seen = await get(`/tickets/${ticketId}`, {}, token);
     expect(seen.body.data).toMatchObject({ supportGroupName: null, supportLevelName: null, escalationLevel: 0, escalations: [] });
@@ -166,6 +170,7 @@ describe("Phase 2: SLA management and escalation", () => {
     expect(after.supportGroupId).toBe(l2Group);
     expect(after.assignedTo).toBeNull();
     expect(after.escalations[0].triggerType).toBe("SLA_BREACH");
+    expect((await AppDataSource.getRepository(Notification).find({ where: { ticketId, type: "TICKET_ESCALATED" } })).length).toBeGreaterThan(0);
 
     const notes = await AppDataSource.getRepository(Notification).find({ where: { recipientId: admin.userId } });
     expect(notes.map((n) => n.type)).toEqual(expect.arrayContaining(["SLA_BREACHED"]));

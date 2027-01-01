@@ -3,6 +3,9 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useNavigate } from "react-router-dom";
+import { CreateExtras, useCreateExtras } from "../../components/phase3/CreateExtras";
+import { portalApi } from "../../services/portalApi";
+import type { Json } from "../../services/phase3.service";
 import { Paperclip, Upload, X } from "lucide-react";
 import { PortalLayout } from "../../layouts/PortalLayout";
 import { Button } from "../../components/ui/Button";
@@ -37,7 +40,7 @@ const schema = z.object({
   categoryId: z.string().optional(),
   summary: z.string().min(1, "Summary is required").max(255),
   description: z.string().min(1, "Description is required"),
-  priorityId: z.string().min(1, "Priority is required"),
+  priorityId: z.string().optional(),
   severityId: z.string().min(1, "Severity is required"),
   expectedResult: z.string().optional(),
   actualResult: z.string().optional(),
@@ -58,6 +61,8 @@ const schema = z.object({
 });
 type FormValues = z.infer<typeof schema>;
 
+const loadForm = (q: Json) => portalApi.get("/tickets/forms/resolve", { params: { ...q, context: "CREATE" } }).then((r) => r.data.data as Json);
+
 /** PRD §24.3's Create Ticket form — the six sections below map directly to that spec. */
 export function CreateTicketPage() {
   const navigate = useNavigate();
@@ -74,10 +79,12 @@ export function CreateTicketPage() {
     handleSubmit,
     watch,
     setValue,
+    setError,
     formState: { errors, isSubmitting },
   } = useForm<FormValues>({ resolver: zodResolver(schema) });
 
   const applicationId = watch("applicationId");
+  const extras = useCreateExtras(loadForm, { applicationId, ticketTypeId: watch("ticketTypeId"), categoryId: watch("categoryId") });
 
   useEffect(() => {
     (async () => {
@@ -148,11 +155,16 @@ export function CreateTicketPage() {
   const removeFile = (index: number) => setFiles((prev) => prev.filter((_, i) => i !== index));
 
   const onSubmit = async (values: FormValues) => {
+    if (!extras.state.matrix && !values.priorityId) {
+      setError("priorityId", { message: "Priority is required" });
+      return;
+    }
     try {
       const ticket = await ticketsService.create(
         {
           ...values,
           usersAffected: values.usersAffected ? Number(values.usersAffected) : undefined,
+          ...extras.payload(values),
         },
         files,
       );
@@ -286,6 +298,8 @@ export function CreateTicketPage() {
             {errors.description && <p className="text-sm text-red-600 dark:text-red-400">{errors.description.message}</p>}
           </div>
         </section>
+
+        <CreateExtras extras={extras} facts={watch()} allowOverride={false} />
 
         {/* Defect Info */}
         <section className="flex flex-col gap-4 rounded-lg border border-dark-200 bg-white p-5 dark:border-dark-700 dark:bg-dark-900">

@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { addPortalPhase3Routes } from "../approvals/portalApprovals";
 import { ticketsController } from "./tickets.controller";
 import { authenticateTenant } from "../../middleware/tenantAuth.middleware";
 import { validate } from "../../middleware/validate.middleware";
@@ -24,6 +25,8 @@ router.use(authenticateTenant);
 
 router.get("/form-options", ticketsController.formOptions);
 router.get("/form-options/applications/:applicationId/modules", ticketsController.modulesForApplication);
+
+addPortalPhase3Routes(router);
 
 router.get("/", ticketsController.list);
 router.post("/", uploadAttachments, validate(createTicketSchema), ticketsController.create);

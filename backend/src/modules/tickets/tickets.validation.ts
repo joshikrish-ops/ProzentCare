@@ -64,13 +64,30 @@ export const ticketListFilterSchema = z
   .superRefine(dateRangeGuard("createdFrom", "createdTo"))
   .superRefine(dateRangeGuard("updatedFrom", "updatedTo"));
 
+const customFieldValues = z
+  .preprocess((value) => {
+    if (typeof value !== "string") return value;
+    try {
+      return JSON.parse(value);
+    } catch {
+      return value;
+    }
+  }, z.record(z.unknown()))
+  .optional();
+
 export const createTicketSchema = z.object({
   body: z.object({
     applicationId: z.string().uuid("Application is required"),
     moduleId: optionalUuid,
     ticketTypeId: z.string().uuid("Ticket type is required"),
     categoryId: optionalUuid,
-    priorityId: z.string().uuid("Priority is required"),
+    // Optional only because the priority matrix can decide it; the service still requires one of the two.
+    priorityId: optionalUuid,
+    impact: z.enum(["HIGH", "MEDIUM", "LOW"]).optional(),
+    urgency: z.enum(["HIGH", "MEDIUM", "LOW"]).optional(),
+    priorityOverrideReason: z.string().max(500).optional(),
+    // Multipart requests carry custom field values as one JSON string.
+    customFields: customFieldValues,
     severityId: z.string().uuid("Severity is required"),
     summary: z.string().min(1, "Summary is required").max(255),
     description: z.string().min(1, "Description is required"),
@@ -131,13 +148,18 @@ export const changeStatusSchema = z.object({
     workaround: optionalText(10000),
     resolutionVersion: optionalText(100),
     closureReason: optionalText(255),
+    customFields: customFieldValues,
     reopenReason: optionalText(255),
+    comment: optionalText(500),
+    /** The ticket version the screen was showing; a stale change is refused. */
+    version: z.number().int().positive().optional(),
   }),
 });
 
 export const changePrioritySchema = z.object({
   body: z.object({
     priorityId: z.string().uuid("Priority is required"),
+    reason: z.string().max(500).optional(),
   }),
 });
 
@@ -161,6 +183,9 @@ const optionalNullableUuid = z.string().uuid().nullable().optional();
 export const updateTicketFieldsSchema = z.object({
   body: z.object({
     ticketTypeId: z.string().uuid().optional(),
+    impact: z.enum(["HIGH", "MEDIUM", "LOW"]).nullable().optional(),
+    urgency: z.enum(["HIGH", "MEDIUM", "LOW"]).nullable().optional(),
+    customFields: customFieldValues,
     categoryId: optionalNullableUuid,
     moduleId: optionalNullableUuid,
     summary: z.string().min(1).max(255).optional(),

@@ -16,7 +16,7 @@ function requireSupportTenantContext(req: Request) {
 /** The vendor-side counterpart to tickets.controller.ts's `requireTenantContext` actor shape — every Sprint 6 support action is performed by the authenticated vendor `User` (`req.user`, from middleware/auth.middleware.ts), never a TenantUser. */
 function actorFrom(req: Request): TicketActor {
   if (!req.user) throw AppError.unauthorized();
-  return { id: req.user.id, name: `${req.user.firstName} ${req.user.lastName}`, type: "vendor_user" };
+  return { id: req.user.id, name: `${req.user.firstName} ${req.user.lastName}`, type: "vendor_user", permissions: req.user.permissions };
 }
 
 function metaFrom(req: Request): RequestMeta {
@@ -102,18 +102,19 @@ export const supportTicketsController = {
         resolutionVersion: req.body.resolutionVersion,
         closureReason: req.body.closureReason,
         reopenReason: req.body.reopenReason,
-      }),
+        comment: req.body.comment,
+      }, { expectedVersion: req.body.version }),
     );
   }),
 
   changePriority: asyncHandler(async (req: Request, res: Response) => {
-    const { ds } = requireSupportTenantContext(req);
-    sendSuccess(res, await ticketsService.changePriority(ds, req.params.ticketId, req.body.priorityId, actorFrom(req), metaFrom(req)));
+    const { ds, customer } = requireSupportTenantContext(req);
+    sendSuccess(res, await ticketsService.changePriority(ds, customer, req.params.ticketId, req.body.priorityId, actorFrom(req), metaFrom(req), req.body.reason));
   }),
 
   changeSeverity: asyncHandler(async (req: Request, res: Response) => {
-    const { ds } = requireSupportTenantContext(req);
-    sendSuccess(res, await ticketsService.changeSeverity(ds, req.params.ticketId, req.body.severityId, actorFrom(req), metaFrom(req)));
+    const { ds, customer } = requireSupportTenantContext(req);
+    sendSuccess(res, await ticketsService.changeSeverity(ds, customer, req.params.ticketId, req.body.severityId, actorFrom(req), metaFrom(req)));
   }),
 
   /**

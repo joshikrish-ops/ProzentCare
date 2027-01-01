@@ -225,6 +225,70 @@ const DEFAULT_TEMPLATES: Record<NotificationEvent, DefaultTemplate> = {
       "Hello {{recipientName}},\n\nTicket {{ticketNumber}} for {{customerName}} has been escalated to {{groupName}} ({{triggerLabel}}).\n\nSummary: {{ticketSummary}}",
     variables: ["recipientName", "ticketNumber", "customerName", "groupName", "triggerLabel", "ticketSummary", "priority", "escalationReason", "applicationName", "severity", "slaPolicy", "slaRemainingTime", "supportLevel", "assignedEngineer", "ticketUrl"],
   },
+  [NOTIFICATION_EVENTS.MANUAL_ESCALATION]: {
+    label: "Manual Escalation",
+    subject: "Ticket {{ticketNumber}} manually escalated to {{groupName}}",
+    bodyHtml: paragraphs([
+      "Hello {{recipientName}},",
+      "Ticket <strong>{{ticketNumber}}</strong> for {{customerName}} has been manually escalated to <strong>{{groupName}}</strong>.",
+      "<strong>Reason:</strong> {{escalationReason}}<br><strong>Summary:</strong> {{ticketSummary}}",
+      '<a href="{{ticketUrl}}">Open the ticket</a>',
+    ]),
+    bodyText:
+      "Hello {{recipientName}},\n\nTicket {{ticketNumber}} for {{customerName}} has been manually escalated to {{groupName}}.\n\nReason: {{escalationReason}}\nSummary: {{ticketSummary}}\n\n{{ticketUrl}}",
+    variables: ["recipientName", "ticketNumber", "customerName", "groupName", "triggerLabel", "ticketSummary", "priority", "escalationReason", "applicationName", "severity", "slaPolicy", "slaRemainingTime", "supportLevel", "assignedEngineer", "ticketUrl"],
+  },
+  [NOTIFICATION_EVENTS.AUTO_CLOSE_SCHEDULED]: {
+    label: "Auto-close Scheduled",
+    subject: "Ticket {{ticketNumber}} will close on {{closeDate}}",
+    bodyHtml: paragraphs([
+      "Hello {{recipientName}},",
+      "Ticket <strong>{{ticketNumber}}</strong> is resolved and will close automatically on <strong>{{closeDate}}</strong>.",
+      "If the issue is not fixed, open the ticket and choose Reopen.",
+    ]),
+    bodyText: "Hello {{recipientName}},\n\nTicket {{ticketNumber}} is resolved and will close automatically on {{closeDate}}.\n\nIf the issue is not fixed, open the ticket and choose Reopen.",
+    variables: ["recipientName", "ticketNumber", "closeDate"],
+  },
+  [NOTIFICATION_EVENTS.APPROVAL_REQUESTED]: {
+    label: "Approval Requested",
+    subject: "Approval needed for ticket {{ticketNumber}}",
+    bodyHtml: paragraphs([
+      "Hello {{recipientName}},",
+      "Your approval <strong>{{approvalName}}</strong> is needed on ticket <strong>{{ticketNumber}}</strong>.",
+    ]),
+    bodyText: "Hello {{recipientName}},\n\nYour approval {{approvalName}} is needed on ticket {{ticketNumber}}.",
+    variables: ["recipientName", "ticketNumber", "approvalName"],
+  },
+  [NOTIFICATION_EVENTS.APPROVAL_REMINDER]: {
+    label: "Approval Reminder",
+    subject: "Reminder: approval pending for ticket {{ticketNumber}}",
+    bodyHtml: paragraphs([
+      "Hello {{recipientName}},",
+      "The approval <strong>{{approvalName}}</strong> on ticket <strong>{{ticketNumber}}</strong> is still waiting for a decision.",
+    ]),
+    bodyText: "Hello {{recipientName}},\n\nThe approval {{approvalName}} on ticket {{ticketNumber}} is still waiting for a decision.",
+    variables: ["recipientName", "ticketNumber", "approvalName"],
+  },
+  [NOTIFICATION_EVENTS.APPROVAL_DECIDED]: {
+    label: "Approval Decision",
+    subject: "Approval {{decision}} for ticket {{ticketNumber}}",
+    bodyHtml: paragraphs([
+      "Hello {{recipientName}},",
+      "The approval <strong>{{approvalName}}</strong> on ticket <strong>{{ticketNumber}}</strong> is now <strong>{{decision}}</strong>.",
+    ]),
+    bodyText: "Hello {{recipientName}},\n\nThe approval {{approvalName}} on ticket {{ticketNumber}} is now {{decision}}.",
+    variables: ["recipientName", "ticketNumber", "approvalName", "decision"],
+  },
+  [NOTIFICATION_EVENTS.WORKFLOW_NOTICE]: {
+    label: "Workflow Notice",
+    subject: "Ticket {{ticketNumber}}: {{noticeTitle}}",
+    bodyHtml: paragraphs([
+      "Hello {{recipientName}},",
+      "{{noticeMessage}}",
+    ]),
+    bodyText: "Hello {{recipientName}},\n\n{{noticeMessage}}",
+    variables: ["recipientName", "ticketNumber", "noticeTitle", "noticeMessage"],
+  },
   [NOTIFICATION_EVENTS.SLA_STARTED]: {
     label: "SLA Started",
     subject: "[SLA Started] {{ticketNumber}}",

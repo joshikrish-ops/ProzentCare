@@ -70,8 +70,9 @@ export const supportTicketsService = {
     const res = await api.patch<ApiSuccess<TicketDto>>(`/support/tickets/${customerId}/${ticketId}/status`, { statusId, ...details });
     return res.data.data;
   },
-  async changePriority(customerId: string, ticketId: string, priorityId: string) {
-    const res = await api.patch<ApiSuccess<TicketDto>>(`/support/tickets/${customerId}/${ticketId}/priority`, { priorityId });
+  /** `reason` is required when the priority matrix is on and this differs from it. */
+  async changePriority(customerId: string, ticketId: string, priorityId: string, reason?: string) {
+    const res = await api.patch<ApiSuccess<TicketDto>>(`/support/tickets/${customerId}/${ticketId}/priority`, { priorityId, reason });
     return res.data.data;
   },
   async changeSeverity(customerId: string, ticketId: string, severityId: string) {

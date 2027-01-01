@@ -163,17 +163,20 @@ describe("Sprint 10 integration: full ticket lifecycle", () => {
     expect(assign.status).toBe(200);
     expect(assign.body.data.assignedTo).toBe(admin.userId);
 
+    // Phase 3 §9.5 — a first assignment moves a New ticket through Open to Assigned.
+    expect(assign.body.data.statusId).toBe(statuses.find((s) => s.code === "ASSIGNED")!.id);
+
     const inProgress = statuses.find((s) => s.code === "IN_PROGRESS")!;
-    // PRD §66 — New cannot jump straight to In Progress.
+    // An Assigned ticket cannot jump straight to Resolved.
     const skipped = await request(getApp())
       .patch(`${API}/support/tickets/${customerId}/${ticketId}/status`)
       .set(authed(admin.accessToken))
-      .send({ statusId: inProgress.id });
+      .send({ statusId: statuses.find((s) => s.code === "RESOLVED")!.id, resolutionSummary: "Too early" });
     expect(skipped.status).toBe(400);
     expect(skipped.body.error.code).toBe("INVALID_STATUS_TRANSITION");
 
     let statusRes = skipped;
-    for (const code of ["OPEN", "ASSIGNED", "IN_PROGRESS"]) {
+    for (const code of ["IN_PROGRESS"]) {
       statusRes = await request(getApp())
         .patch(`${API}/support/tickets/${customerId}/${ticketId}/status`)
         .set(authed(admin.accessToken))

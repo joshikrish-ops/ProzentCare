@@ -1,4 +1,7 @@
+import ticketWorkflowRoutes from "../workflow/ticketWorkflow.routes";
 import { Router } from "express";
+import { ticketApprovalRoutes } from "../approvals/approvals.routes";
+import ticketLinkRoutes from "../ticket-links/ticketLinks.routes";
 import { supportTicketsController } from "./support-tickets.controller";
 import { authenticate } from "../../middleware/auth.middleware";
 import { resolveTenant } from "../../middleware/tenant.middleware";
@@ -74,6 +77,9 @@ router.use("/:customerId", resolveTenant, create);
 
 const detail = Router({ mergeParams: true });
 
+detail.use("/workflow", ticketWorkflowRoutes);
+detail.use("/approvals", ticketApprovalRoutes);
+detail.use("/links", ticketLinkRoutes);
 detail.get("/", requirePermission(PERMISSIONS.TICKET_VIEW), supportTicketsController.getById);
 detail.get("/sla", requirePermission(PERMISSIONS.TICKET_VIEW), supportTicketsController.sla);
 detail.get("/sla/history", requirePermission(PERMISSIONS.TICKET_VIEW), supportTicketsController.slaHistory);

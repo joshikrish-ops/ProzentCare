@@ -17,6 +17,7 @@ import { applicationModulesService } from "../../services/applicationModules.ser
 import { customersService } from "../../services/customers.service";
 import { getApiErrorMessage } from "../../services/api";
 import { usePermission, useAuthStore } from "../../store/auth.store";
+import { TicketPhase3Panels } from "../../components/phase3/TicketPanels";
 import type { EscalationTriggerType, TicketDto } from "../../types/ticket";
 import type { ApplicationModuleDto } from "../../types/applicationModule";
 import type { StatusOptionDto, SupportTicketFormOptionsDto } from "../../types/supportTicket";
@@ -201,6 +202,20 @@ export function TicketDetailPage() {
     }
   };
 
+  /** Re-reads the ticket after a panel changed it, without blanking the page. */
+  const refreshTicket = async () => {
+    if (!customerId || !ticketId) return;
+    try {
+      const t = await supportTicketsService.getById(customerId, ticketId);
+      setTicket(t);
+      setAssigneeSelect(t.assignedTo ?? "");
+      setPrioritySelect(t.priorityId);
+      setSeveritySelect(t.severityId);
+    } catch (err) {
+      toast.show("error", getApiErrorMessage(err, "Failed to refresh this ticket"));
+    }
+  };
+
   useEffect(() => {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -293,7 +308,15 @@ export function TicketDetailPage() {
     if (!customerId || !ticketId || !prioritySelect) return;
     setChangingPriority(true);
     try {
-      const updated = await supportTicketsService.changePriority(customerId, ticketId, prioritySelect);
+      let updated: TicketDto;
+      try {
+        updated = await supportTicketsService.changePriority(customerId, ticketId, prioritySelect);
+      } catch (err) {
+        if (!/reason/i.test(getApiErrorMessage(err, ""))) throw err;
+        const reason = window.prompt(`${getApiErrorMessage(err, "")}\nReason:`);
+        if (!reason) return;
+        updated = await supportTicketsService.changePriority(customerId, ticketId, prioritySelect, reason);
+      }
       setTicket(updated);
       toast.show("success", "Priority updated");
     } catch (err) {
@@ -737,6 +760,8 @@ export function TicketDetailPage() {
         <SlaPanel sla={ticket.sla} warnWhenMissing />
 
         <ResolutionSection ticket={ticket} />
+
+        <TicketPhase3Panels customerId={customerId!} ticket={ticket} onChanged={() => void refreshTicket()} />
 
         <section className="rounded-lg border border-dark-200 bg-white p-5 dark:border-dark-700 dark:bg-dark-900">
           <h2 className="mb-3 text-sm font-semibold text-dark-900 dark:text-dark-50">Details</h2>
