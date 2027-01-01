@@ -1,0 +1,77 @@
+# Sprint 10 "production deployment" — an EXAMPLE full-stack compose file
+# (app containers + one database engine), distinct from the repo root's
+# docker-compose.yml (which only brings up the three database engines for
+# local portability testing, per its own header comment). Copy this to
+# docker-compose.prod.yml, fill in the placeholders, and treat it as a
+# starting point for your actual target environment (a managed database,
+# a real reverse proxy/TLS terminator, and orchestration — Compose alone
+# is a reasonable single-host starting point, not a HA prescription).
+#
+# See docs/deployment.md for the full checklist this file is one piece of.
+
+version: "3.8"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: prozentcare
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+      POSTGRES_DB: prozentcare_master
+    volumes:
+      - pc_postgres_data:/var/lib/postgresql/data
+    # No published port to the host in production — only `backend` needs
+    # to reach it, over the compose network.
+
+  backend:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    depends_on:
+      - postgres
+    environment:
+      NODE_ENV: production
+      DB_ENGINE: postgres
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USERNAME: prozentcare
+      DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+      DB_DATABASE: prozentcare_master
+      # Generate real, random 32+ byte secrets — never reuse the sandbox's
+      # backend/.env.example placeholders here (see docs/deployment.md's
+      # secrets section).
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env}
+      CORS_ORIGIN: ${PUBLIC_ORIGIN:?e.g. https://support.example.com}
+      SEED_SUPER_ADMIN_EMAIL: ${SEED_SUPER_ADMIN_EMAIL:?}
+      SEED_SUPER_ADMIN_PASSWORD: ${SEED_SUPER_ADMIN_PASSWORD:?}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-no-reply@example.com}
+      SMTP_FROM_NAME: ${SMTP_FROM_NAME:-ProzentCare}
+    volumes:
+      # Ticket attachments (utils/storage.ts) — a named volume so uploads
+      # survive a container recreate. Back this up alongside the database
+      # (docs/backup-restore.md covers the database half only).
+      - pc_uploads:/app/uploads
+    # No published port — only `frontend`'s nginx reaches it, over the
+    # compose network, via nginx.conf's `proxy_pass http://backend:4000`.
+
+  frontend:
+    build:
+      context: ./frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "80:80"
+      # Terminate TLS in front of this (a managed load balancer, or nginx/
+      # Caddy/Traefik with a real certificate) rather than exposing plain
+      # HTTP directly — see docs/deployment.md.
+
+volumes:
+  pc_postgres_data:
+  pc_uploads:

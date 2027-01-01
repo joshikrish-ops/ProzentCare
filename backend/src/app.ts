@@ -5,13 +5,17 @@ import helmet from "helmet";
 import rateLimit from "express-rate-limit";
 import swaggerUi from "swagger-ui-express";
 import { env } from "./config/env";
-import { swaggerSpec } from "./config/swagger";
+import { buildSwaggerSpec } from "./config/swagger";
 import routes from "./routes";
 import { errorMiddleware, notFoundMiddleware } from "./middleware/error.middleware";
 import { sendSuccess } from "./utils/apiResponse";
+import { requestContextMiddleware } from "./middleware/requestContext.middleware";
 
 export function createApp(): Express {
   const app = express();
+
+  // First, so that even a rate-limited or malformed request is traceable (PRD §76).
+  app.use(requestContextMiddleware);
 
   // PRD §50 security requirements.
   app.use(helmet());
@@ -30,7 +34,7 @@ export function createApp(): Express {
 
   app.get("/health", (_req, res) => sendSuccess(res, { status: "ok", engine: env.DB_ENGINE }));
 
-  app.use(`${env.API_BASE_PATH}/docs`, swaggerUi.serve, swaggerUi.setup(swaggerSpec));
+  app.use(`${env.API_BASE_PATH}/docs`, swaggerUi.serve, swaggerUi.setup(buildSwaggerSpec(routes)));
   app.use(env.API_BASE_PATH, routes);
 
   app.use(notFoundMiddleware);

@@ -5,7 +5,9 @@ export interface UserDto {
   lastName: string;
   email: string;
   phone: string | null;
-  status: "active" | "inactive" | "locked";
+  status: "active" | "inactive" | "locked" | "pending";
+  /** PRD gap-fix (§7) — non-null only while `status === "locked"`. */
+  lockedAt: string | null;
   role: { id: string; name: string };
   lastLogin: string | null;
   createdAt: string;

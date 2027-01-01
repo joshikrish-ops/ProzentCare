@@ -1,3 +1,4 @@
+import { In } from "typeorm";
 import { AppDataSource } from "../../database/data-source";
 import { User } from "../../entities/master/User";
 import { PaginationQuery } from "../../utils/pagination";
@@ -41,6 +42,12 @@ export const usersRepository = {
 
   findById(id: string) {
     return usersRepository.repo().findOne({ where: { id } });
+  },
+
+  /** Round-2 gap-fix (Tier 3 #6) — batch name resolution for a list of `createdBy`-style ids (e.g. `applications.service.ts`'s `list()`), so a page of results does one query instead of N. */
+  findByIds(ids: string[]) {
+    if (ids.length === 0) return Promise.resolve([]);
+    return usersRepository.repo().findBy({ id: In(ids) });
   },
 
   findByEmail(email: string) {

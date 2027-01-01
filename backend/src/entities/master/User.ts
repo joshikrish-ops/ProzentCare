@@ -1,8 +1,16 @@
 import { Column, CreateDateColumn, Entity, JoinColumn, ManyToOne, UpdateDateColumn } from "typeorm";
 import { Role } from "./Role";
 import { UuidEntity } from "../common/UuidEntity";
+import { DATETIME_COLUMN_TYPE, RESTRICT_ON_DELETE } from "../common/columnTypes";
 
-export type UserStatus = "active" | "inactive" | "locked";
+/**
+ * PRD gap-fix (§9): "pending" is a real 4th status now — an admin-created
+ * user with no password set yet, mid account-setup (see auth.service.ts's
+ * `resetPassword` for the "pending" -> "active" transition). "locked" was
+ * already a type value before this fix but nothing ever set it — see
+ * `FAILED_LOGIN_LOCK_THRESHOLD` in auth.service.ts.
+ */
+export type UserStatus = "active" | "inactive" | "locked" | "pending";
 
 /**
  * Vendor-side users only (Super Admin, Support Manager, Support Engineer,
@@ -19,7 +27,7 @@ export type UserStatus = "active" | "inactive" | "locked";
  */
 @Entity("users")
 export class User extends UuidEntity {
-  @ManyToOne(() => Role, { eager: true, onDelete: "RESTRICT" })
+  @ManyToOne(() => Role, { eager: true, onDelete: RESTRICT_ON_DELETE })
   @JoinColumn({ name: "role_id" })
   role!: Role;
 
@@ -41,8 +49,16 @@ export class User extends UuidEntity {
   @Column({ default: "active" })
   status!: UserStatus;
 
-  @Column({ name: "last_login", type: "timestamp", nullable: true })
+  @Column({ name: "last_login", type: DATETIME_COLUMN_TYPE, nullable: true })
   lastLogin?: Date | null;
+
+  /** PRD gap-fix (§7 "Account lock after repeated failures") — reset to 0 on every successful login; see auth.service.ts's `login`. */
+  @Column({ name: "failed_login_attempts", default: 0 })
+  failedLoginAttempts!: number;
+
+  /** Set the moment `failedLoginAttempts` crosses the threshold; cleared whenever an admin (or the user, via reset-password) restores the account to "active". Kept distinct from `status === "locked"` only in that this timestamp is what a UI would show ("locked since…"); the status itself is what login/permission checks actually gate on. */
+  @Column({ name: "locked_at", type: DATETIME_COLUMN_TYPE, nullable: true })
+  lockedAt?: Date | null;
 
   /**
    * Bumped on password change / "log out everywhere" so previously issued
@@ -54,7 +70,7 @@ export class User extends UuidEntity {
   @Column({ name: "reset_token_hash", type: "varchar", length: 255, nullable: true })
   resetTokenHash?: string | null;
 
-  @Column({ name: "reset_token_expires_at", type: "timestamp", nullable: true })
+  @Column({ name: "reset_token_expires_at", type: DATETIME_COLUMN_TYPE, nullable: true })
   resetTokenExpiresAt?: Date | null;
 
   @CreateDateColumn({ name: "created_at" })

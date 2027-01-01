@@ -1,0 +1,429 @@
+import { useEffect, useState } from "react";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
+import { useNavigate } from "react-router-dom";
+import { Paperclip, Upload, X } from "lucide-react";
+import { PortalLayout } from "../../layouts/PortalLayout";
+import { Button } from "../../components/ui/Button";
+import { FormField } from "../../components/ui/FormField";
+import { contextFieldsShape } from "../../components/tickets/contextFields";
+import { ContextFieldInputs } from "../../components/tickets/TicketExtras";
+import { useToast } from "../../components/ui/Toast";
+import { ticketsService } from "../../services/tickets.service";
+import { getApiErrorMessage } from "../../services/api";
+import type { TicketFormOptionsDto, TicketModuleOption } from "../../types/ticket";
+
+/** PRD §23's attachment whitelist and size cap — mirrors backend attachmentPolicy.ts (MAX_ATTACHMENT_SIZE_MB defaults to 10 there too) so the person finds out a file won't be accepted before they submit, not after. The backend re-validates regardless. */
+const ALLOWED_EXTENSIONS = ["pdf", "doc", "docx", "xls", "xlsx", "csv", "txt", "png", "jpg", "jpeg", "zip", "log"];
+const MAX_ATTACHMENT_SIZE_BYTES = 10 * 1024 * 1024;
+const MAX_ATTACHMENTS = 10;
+
+function extensionOf(fileName: string): string {
+  const idx = fileName.lastIndexOf(".");
+  return idx === -1 ? "" : fileName.slice(idx + 1).toLowerCase();
+}
+
+function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+const schema = z.object({
+  applicationId: z.string().min(1, "Application is required"),
+  moduleId: z.string().optional(),
+  ticketTypeId: z.string().min(1, "Ticket type is required"),
+  categoryId: z.string().optional(),
+  summary: z.string().min(1, "Summary is required").max(255),
+  description: z.string().min(1, "Description is required"),
+  priorityId: z.string().min(1, "Priority is required"),
+  severityId: z.string().min(1, "Severity is required"),
+  expectedResult: z.string().optional(),
+  actualResult: z.string().optional(),
+  stepsToReproduce: z.string().optional(),
+  applicationVersion: z.string().optional(),
+  environment: z.string().optional(),
+  browser: z.string().optional(),
+  operatingSystem: z.string().optional(),
+  device: z.string().optional(),
+  businessImpact: z.string().optional(),
+  usersAffected: z
+    .string()
+    .optional()
+    .refine((v) => !v || /^\d+$/.test(v), "Must be a whole number"),
+  customerReference: z.string().optional(),
+  tags: z.string().optional(),
+  ...contextFieldsShape,
+});
+type FormValues = z.infer<typeof schema>;
+
+/** PRD §24.3's Create Ticket form — the six sections below map directly to that spec. */
+export function CreateTicketPage() {
+  const navigate = useNavigate();
+  const toast = useToast();
+
+  const [options, setOptions] = useState<TicketFormOptionsDto | null>(null);
+  const [loadingOptions, setLoadingOptions] = useState(true);
+  const [modules, setModules] = useState<TicketModuleOption[]>([]);
+  const [files, setFiles] = useState<File[]>([]);
+  const [dragActive, setDragActive] = useState(false);
+
+  const {
+    register,
+    handleSubmit,
+    watch,
+    setValue,
+    formState: { errors, isSubmitting },
+  } = useForm<FormValues>({ resolver: zodResolver(schema) });
+
+  const applicationId = watch("applicationId");
+
+  useEffect(() => {
+    (async () => {
+      setLoadingOptions(true);
+      try {
+        const data = await ticketsService.getFormOptions();
+        setOptions(data);
+      } catch (err) {
+        toast.show("error", getApiErrorMessage(err, "Failed to load the ticket form"));
+      } finally {
+        setLoadingOptions(false);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!applicationId) {
+      setModules([]);
+      return;
+    }
+    setValue("moduleId", "");
+    (async () => {
+      try {
+        const data = await ticketsService.getModulesForApplication(applicationId);
+        setModules(data);
+      } catch {
+        setModules([]);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [applicationId]);
+
+  const visibleCategories = (options?.categories ?? []).filter((c) => !c.applicationId || c.applicationId === applicationId);
+
+  const addFiles = (list: FileList | File[]) => {
+    const incoming = Array.from(list);
+    const accepted: File[] = [];
+    const rejected: string[] = [];
+
+    for (const file of incoming) {
+      const ext = extensionOf(file.name);
+      if (!ALLOWED_EXTENSIONS.includes(ext)) {
+        rejected.push(`${file.name} (unsupported file type)`);
+        continue;
+      }
+      if (file.size > MAX_ATTACHMENT_SIZE_BYTES) {
+        rejected.push(`${file.name} (larger than ${formatSize(MAX_ATTACHMENT_SIZE_BYTES)})`);
+        continue;
+      }
+      accepted.push(file);
+    }
+
+    setFiles((prev) => {
+      const combined = [...prev, ...accepted];
+      if (combined.length > MAX_ATTACHMENTS) {
+        toast.show("error", `Only the first ${MAX_ATTACHMENTS} files were kept — a ticket can have at most ${MAX_ATTACHMENTS} attachments.`);
+        return combined.slice(0, MAX_ATTACHMENTS);
+      }
+      return combined;
+    });
+
+    if (rejected.length > 0) {
+      toast.show("error", `Some files weren't added: ${rejected.join(", ")}`);
+    }
+  };
+
+  const removeFile = (index: number) => setFiles((prev) => prev.filter((_, i) => i !== index));
+
+  const onSubmit = async (values: FormValues) => {
+    try {
+      const ticket = await ticketsService.create(
+        {
+          ...values,
+          usersAffected: values.usersAffected ? Number(values.usersAffected) : undefined,
+        },
+        files,
+      );
+      toast.show("success", `Ticket ${ticket.ticketNumber} was created`);
+      navigate(`/portal/tickets/${ticket.id}`, { replace: true });
+    } catch (err) {
+      toast.show("error", getApiErrorMessage(err, "Failed to create the ticket"));
+    }
+  };
+
+  if (loadingOptions) {
+    return (
+      <PortalLayout title="New Ticket">
+        <p className="text-sm text-dark-500 dark:text-dark-400">Loading form…</p>
+      </PortalLayout>
+    );
+  }
+
+  return (
+    <PortalLayout title="New Ticket" subtitle="Report a defect or service issue">
+      <form onSubmit={handleSubmit(onSubmit)} className="mx-auto flex max-w-3xl flex-col gap-8" noValidate>
+        {/* Application / Module */}
+        <section className="flex flex-col gap-4 rounded-lg border border-dark-200 bg-white p-5 dark:border-dark-700 dark:bg-dark-900">
+          <h2 className="text-sm font-semibold text-dark-900 dark:text-dark-50">Application</h2>
+          <div className="grid grid-cols-2 gap-4">
+            <div className="flex flex-col gap-1">
+              <label className="text-sm font-medium text-dark-700 dark:text-dark-200">Application</label>
+              <select
+                {...register("applicationId")}
+                className="rounded-md border border-dark-300 bg-white px-3 py-2 text-sm dark:border-dark-600 dark:bg-dark-800 dark:text-dark-50"
+              >
+                <option value="">Select an application</option>
+                {options?.applications.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+              {errors.applicationId && <p className="text-sm text-red-600 dark:text-red-400">{errors.applicationId.message}</p>}
+            </div>
+            <div className="flex flex-col gap-1">
+              <label className="text-sm font-medium text-dark-700 dark:text-dark-200">Module</label>
+              <select
+                {...register("moduleId")}
+                disabled={!applicationId || modules.length === 0}
+                className="rounded-md border border-dark-300 bg-white px-3 py-2 text-sm disabled:opacity-50 dark:border-dark-600 dark:bg-dark-800 dark:text-dark-50"
+              >
+                <option value="">{applicationId ? "Select a module (optional)" : "Select an application first"}</option>
+                {modules.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </section>
+
+        {/* Ticket Info */}
+        <section className="flex flex-col gap-4 rounded-lg border border-dark-200 bg-white p-5 dark:border-dark-700 dark:bg-dark-900">
+          <h2 className="text-sm font-semibold text-dark-900 dark:text-dark-50">Ticket Info</h2>
+          <div className="grid grid-cols-2 gap-4">
+            <div className="flex flex-col gap-1">
+              <label className="text-sm font-medium text-dark-700 dark:text-dark-200">Ticket type</label>
+              <select
+                {...register("ticketTypeId")}
+                className="rounded-md border border-dark-300 bg-white px-3 py-2 text-sm dark:border-dark-600 dark:bg-dark-800 dark:text-dark-50"
+              >
+                <option value="">Select a type</option>
+                {options?.ticketTypes.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+              {errors.ticketTypeId && <p className="text-sm text-red-600 dark:text-red-400">{errors.ticketTypeId.message}</p>}
+            </div>
+            <div className="flex flex-col gap-1">
+              <label className="text-sm font-medium text-dark-700 dark:text-dark-200">Category</label>
+              <select
+                {...register("categoryId")}
+                className="rounded-md border border-dark-300 bg-white px-3 py-2 text-sm dark:border-dark-600 dark:bg-dark-800 dark:text-dark-50"
+              >
+                <option value="">Select a category (optional)</option>
+                {visibleCategories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex flex-col gap-1">
+              <label className="text-sm font-medium text-dark-700 dark:text-dark-200">Priority</label>
+              <select
+                {...register("priorityId")}
+                className="rounded-md border border-dark-300 bg-white px-3 py-2 text-sm dark:border-dark-600 dark:bg-dark-800 dark:text-dark-50"
+              >
+                <option value="">Select a priority</option>
+                {options?.priorities.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+              {errors.priorityId && <p className="text-sm text-red-600 dark:text-red-400">{errors.priorityId.message}</p>}
+            </div>
+            <div className="flex flex-col gap-1">
+              <label className="text-sm font-medium text-dark-700 dark:text-dark-200">Severity</label>
+              <select
+                {...register("severityId")}
+                className="rounded-md border border-dark-300 bg-white px-3 py-2 text-sm dark:border-dark-600 dark:bg-dark-800 dark:text-dark-50"
+              >
+                <option value="">Select a severity</option>
+                {options?.severities.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+              {errors.severityId && <p className="text-sm text-red-600 dark:text-red-400">{errors.severityId.message}</p>}
+            </div>
+          </div>
+          <FormField label="Summary" error={errors.summary?.message} {...register("summary")} />
+          <div className="flex flex-col gap-1">
+            <label className="text-sm font-medium text-dark-700 dark:text-dark-200">Description</label>
+            <textarea
+              rows={4}
+              {...register("description")}
+              className="rounded-md border border-dark-300 bg-white px-3 py-2 text-sm shadow-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500 dark:border-dark-600 dark:bg-dark-800 dark:text-dark-50"
+            />
+            {errors.description && <p className="text-sm text-red-600 dark:text-red-400">{errors.description.message}</p>}
+          </div>
+        </section>
+
+        {/* Defect Info */}
+        <section className="flex flex-col gap-4 rounded-lg border border-dark-200 bg-white p-5 dark:border-dark-700 dark:bg-dark-900">
+          <h2 className="text-sm font-semibold text-dark-900 dark:text-dark-50">Defect Info</h2>
+          <div className="flex flex-col gap-1">
+            <label className="text-sm font-medium text-dark-700 dark:text-dark-200">Expected result</label>
+            <textarea
+              rows={2}
+              {...register("expectedResult")}
+              className="rounded-md border border-dark-300 bg-white px-3 py-2 text-sm shadow-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500 dark:border-dark-600 dark:bg-dark-800 dark:text-dark-50"
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label className="text-sm font-medium text-dark-700 dark:text-dark-200">Actual result</label>
+            <textarea
+              rows={2}
+              {...register("actualResult")}
+              className="rounded-md border border-dark-300 bg-white px-3 py-2 text-sm shadow-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500 dark:border-dark-600 dark:bg-dark-800 dark:text-dark-50"
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label className="text-sm font-medium text-dark-700 dark:text-dark-200">Steps to reproduce</label>
+            <textarea
+              rows={3}
+              {...register("stepsToReproduce")}
+              className="rounded-md border border-dark-300 bg-white px-3 py-2 text-sm shadow-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500 dark:border-dark-600 dark:bg-dark-800 dark:text-dark-50"
+            />
+          </div>
+        </section>
+
+        {/* Environment */}
+        <section className="flex flex-col gap-4 rounded-lg border border-dark-200 bg-white p-5 dark:border-dark-700 dark:bg-dark-900">
+          <h2 className="text-sm font-semibold text-dark-900 dark:text-dark-50">Environment</h2>
+          <div className="grid grid-cols-2 gap-4">
+            <FormField label="Application version" {...register("applicationVersion")} />
+            <FormField label="Environment" hint="e.g. Production, Staging" {...register("environment")} />
+            <FormField label="Browser" {...register("browser")} />
+            <FormField label="Operating system" {...register("operatingSystem")} />
+            <FormField label="Device" {...register("device")} />
+          </div>
+          <ContextFieldInputs register={register} />
+        </section>
+
+        {/* Business Impact */}
+        <section className="flex flex-col gap-4 rounded-lg border border-dark-200 bg-white p-5 dark:border-dark-700 dark:bg-dark-900">
+          <h2 className="text-sm font-semibold text-dark-900 dark:text-dark-50">Business Impact</h2>
+          <div className="flex flex-col gap-1">
+            <label className="text-sm font-medium text-dark-700 dark:text-dark-200">Business impact</label>
+            <textarea
+              rows={2}
+              {...register("businessImpact")}
+              className="rounded-md border border-dark-300 bg-white px-3 py-2 text-sm shadow-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500 dark:border-dark-600 dark:bg-dark-800 dark:text-dark-50"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <FormField
+              label="Users affected"
+              inputMode="numeric"
+              error={errors.usersAffected?.message}
+              {...register("usersAffected")}
+            />
+            <FormField label="Your reference" hint="Your own ticket/case number, if you track one" {...register("customerReference")} />
+          </div>
+          <FormField label="Tags" hint="Comma-separated" {...register("tags")} />
+        </section>
+
+        {/* Attachments */}
+        <section className="flex flex-col gap-4 rounded-lg border border-dark-200 bg-white p-5 dark:border-dark-700 dark:bg-dark-900">
+          <h2 className="text-sm font-semibold text-dark-900 dark:text-dark-50">Attachments</h2>
+          <label
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragActive(true);
+            }}
+            onDragLeave={() => setDragActive(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragActive(false);
+              if (e.dataTransfer.files.length > 0) addFiles(e.dataTransfer.files);
+            }}
+            className={`flex cursor-pointer flex-col items-center gap-2 rounded-md border-2 border-dashed px-4 py-8 text-center text-sm transition-colors ${
+              dragActive ? "border-brand-500 bg-brand-50 dark:bg-brand-950" : "border-dark-300 text-dark-500 dark:border-dark-600 dark:text-dark-400"
+            }`}
+          >
+            <Upload className="size-6" aria-hidden />
+            <span>
+              Drag files here, or <span className="font-medium text-brand-600 dark:text-brand-400">browse</span>
+            </span>
+            <span className="text-xs text-dark-400">
+              {ALLOWED_EXTENSIONS.join(", ")} — up to {formatSize(MAX_ATTACHMENT_SIZE_BYTES)} each, {MAX_ATTACHMENTS} files max
+            </span>
+            <input
+              type="file"
+              multiple
+              className="hidden"
+              accept={ALLOWED_EXTENSIONS.map((e) => `.${e}`).join(",")}
+              onChange={(e) => {
+                if (e.target.files && e.target.files.length > 0) addFiles(e.target.files);
+                e.target.value = "";
+              }}
+            />
+          </label>
+
+          {files.length > 0 && (
+            <ul className="flex flex-col gap-2">
+              {files.map((file, i) => (
+                <li
+                  key={`${file.name}-${i}`}
+                  className="flex items-center justify-between gap-2 rounded-md border border-dark-200 px-3 py-2 text-sm dark:border-dark-700"
+                >
+                  <span className="flex min-w-0 items-center gap-2 text-dark-700 dark:text-dark-200">
+                    <Paperclip className="size-4 shrink-0" aria-hidden />
+                    <span className="truncate">{file.name}</span>
+                    <span className="shrink-0 text-xs text-dark-400">{formatSize(file.size)}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => removeFile(i)}
+                    className="shrink-0 text-dark-400 hover:text-red-600 dark:hover:text-red-400"
+                    aria-label={`Remove ${file.name}`}
+                  >
+                    <X className="size-4" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="secondary" onClick={() => navigate("/portal/tickets")}>
+            Cancel
+          </Button>
+          <Button type="submit" loading={isSubmitting}>
+            Submit ticket
+          </Button>
+        </div>
+      </form>
+    </PortalLayout>
+  );
+}

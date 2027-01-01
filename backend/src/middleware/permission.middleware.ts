@@ -12,7 +12,7 @@ import { PermissionCode } from "../constants/permissions";
  * below for an OR check.
  */
 export function requirePermission(...codes: PermissionCode[]) {
-  return (req: Request, _res: Response, next: NextFunction) => {
+  const middleware = (req: Request, _res: Response, next: NextFunction) => {
     if (!req.user) {
       return next(AppError.unauthorized());
     }
@@ -22,10 +22,11 @@ export function requirePermission(...codes: PermissionCode[]) {
     }
     next();
   };
+  return Object.assign(middleware, { openapi: { permissions: { codes, mode: "all" as const } } });
 }
 
 export function requireAnyPermission(...codes: PermissionCode[]) {
-  return (req: Request, _res: Response, next: NextFunction) => {
+  const middleware = (req: Request, _res: Response, next: NextFunction) => {
     if (!req.user) {
       return next(AppError.unauthorized());
     }
@@ -35,4 +36,5 @@ export function requireAnyPermission(...codes: PermissionCode[]) {
     }
     next();
   };
+  return Object.assign(middleware, { openapi: { permissions: { codes, mode: "any" as const } } });
 }

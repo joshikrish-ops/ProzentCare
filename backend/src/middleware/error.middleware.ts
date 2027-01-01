@@ -1,5 +1,6 @@
 import { NextFunction, Request, Response } from "express";
 import { ZodError } from "zod";
+import { QueryFailedError } from "typeorm";
 import { AppError } from "../utils/AppError";
 import { sendError } from "../utils/apiResponse";
 import { logger } from "../config/logger";
@@ -20,6 +21,11 @@ export function errorMiddleware(err: unknown, req: Request, res: Response, _next
 
   if (err instanceof ZodError) {
     return sendError(res, 400, "VALIDATION_ERROR", "Request validation failed", err.flatten());
+  }
+
+  if (err instanceof QueryFailedError) {
+    logger.error("Database error", { path: req.path, message: err.message, stack: err.stack });
+    return sendError(res, 500, "DATABASE_ERROR", "A database error occurred");
   }
 
   logger.error("Unhandled error", {

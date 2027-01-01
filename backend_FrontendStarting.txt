@@ -1,0 +1,27 @@
+1. Backend (from backend/):
+
+bash
+cp .env.example .env   # set DB_ENGINE + DB_* to whichever engine you have running, and JWT secrets
+npm install
+npm run migration:run
+npm run seed
+npm run dev             # http://localhost:4000, Swagger docs at /api/v1/docs
+
+Need a database first — docker-compose.yml in the repo root spins up Postgres/MySQL/MSSQL together, or point .env at any of the three you already have.
+
+2. Frontend (from frontend/, separate terminal):
+
+bash
+npm install
+npm run dev              # http://localhost:5173
+
+Vite proxies /api/* to localhost:4000, so no extra config needed as long as the backend's on its default port.
+
+3. Sign in at http://localhost:5173 with the seeded Super Administrator:
+
+Email: SEED_SUPER_ADMIN_EMAIL from backend/.env (defaults to admin@prozentcare.local)
+Password: SEED_SUPER_ADMIN_PASSWORD (defaults to ChangeMe123!)
+
+From there you land on the dashboard shell with the Users page (search/paginate/create/delete) — everything else in the nav is Sprint 3+ scaffolding, not yet built.
+
+ChangeMe123!

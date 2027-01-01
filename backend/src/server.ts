@@ -1,7 +1,10 @@
 import { createApp } from "./app";
 import { AppDataSource } from "./database/data-source";
+import { tenantConnectionManager } from "./database/tenant-connection-manager";
 import { env } from "./config/env";
 import { logger } from "./config/logger";
+import { startEmailRetryWorker, stopEmailRetryWorker } from "./modules/notifications/emailDelivery.service";
+import { startSlaWorker, stopSlaWorker } from "./modules/sla/workers/sla-worker";
 
 async function main() {
   await AppDataSource.initialize();
@@ -9,13 +12,23 @@ async function main() {
 
   const app = createApp();
   const server = app.listen(env.PORT, () => {
-    logger.info(`ProzentCare backend listening on port ${env.PORT} (${env.NODE_ENV})`);
+    logger.info(`ProzentServe backend listening on port ${env.PORT} (${env.NODE_ENV})`);
     logger.info(`API docs: http://localhost:${env.PORT}${env.API_BASE_PATH}/docs`);
   });
 
+  // Sprint 22 (SLA Lifecycle, development plan §1.3) — started alongside the
+  // Express app, stopped on graceful shutdown below so a `SIGTERM`/`SIGINT`
+  // during a tick doesn't race a tenant connection this same shutdown is
+  // about to close.
+  startSlaWorker();
+  startEmailRetryWorker(); // PRD §73 — retries transient email failures.
+
   const shutdown = async (signal: string) => {
     logger.info(`${signal} received, shutting down gracefully`);
+    stopSlaWorker();
+    stopEmailRetryWorker();
     server.close(async () => {
+      await tenantConnectionManager.closeAll();
       await AppDataSource.destroy();
       process.exit(0);
     });

@@ -1,20 +1,40 @@
 import type { ReactNode } from "react";
-import { LogOut, Users, LayoutDashboard } from "lucide-react";
+import { LogOut, Users, LayoutDashboard, Building2, AppWindow, Settings, Ticket, UserCheck, FileBarChart, ScrollText, UserCircle, Mail, ShieldCheck, Search, CalendarDays, AlertTriangle, Network, Timer } from "lucide-react";
 import { NavLink, useNavigate } from "react-router-dom";
 import clsx from "clsx";
 import { useAuthStore } from "../store/auth.store";
 import { authService } from "../services/auth.service";
 import { useToast } from "../components/ui/Toast";
+import { NotificationBell } from "../components/notifications/NotificationBell";
+import { notificationsService } from "../services/notifications.service";
 
 const NAV_ITEMS = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
+  { to: "/admin/tickets", label: "Ticket Queue", icon: Ticket, permission: "TICKET_VIEW" },
+  { to: "/admin/tickets/at-risk", label: "At Risk", icon: AlertTriangle, permission: "TICKET_VIEW" },
+  { to: "/admin/my-tickets", label: "My Tickets", icon: UserCheck, permission: "TICKET_VIEW" },
+  { to: "/admin/advanced-search", label: "Advanced Search", icon: Search, permission: "TICKET_VIEW" },
+  { to: "/admin/customers", label: "Customers", icon: Building2, permission: "CUSTOMER_VIEW" },
   { to: "/admin/users", label: "Users", icon: Users, permission: "USER_VIEW" },
+  { to: "/admin/roles", label: "Roles", icon: ShieldCheck, permission: "ROLE_VIEW" },
+  { to: "/admin/applications", label: "Applications", icon: AppWindow, permission: "APPLICATION_VIEW" },
+  { to: "/admin/config", label: "Configuration", icon: Settings, permission: "CONFIG_VIEW" },
+  { to: "/admin/business-calendars", label: "Business Calendars", icon: CalendarDays, permission: "CALENDAR_VIEW" },
+  { to: "/admin/sla-policies", label: "SLA Policies", icon: Timer, permission: "SLA_VIEW" },
+  { to: "/admin/support-routing", label: "Support Routing", icon: Network, permission: "SUPPORT_GROUP_VIEW" },
+  { to: "/admin/reports", label: "Reports", icon: FileBarChart, permission: "REPORT_VIEW" },
+  { to: "/admin/audit-log", label: "Audit Log", icon: ScrollText, permission: "AUDIT_VIEW" },
+  { to: "/admin/email-templates", label: "Email Templates", icon: Mail, permission: "EMAIL_TEMPLATE_VIEW" },
 ];
 
 /**
  * Title+subtitle+action header recipe + a minimal sidebar (dev-standards
- * "layout-navigation"). Deliberately small in Sprint 1/2 — grows as
- * Customers/Applications/Tickets land in later sprints.
+ * "layout-navigation"). Grows as Tickets land in later sprints. Customers
+ * (Sprint 3) and Applications/Configuration (Sprint 4) each have their own
+ * nested "manage" pages (/admin/customers/:id/users,
+ * /admin/applications/:id/modules) reached from their list, not their own
+ * nav item; Configuration is one page with five tabs (PRD §26.5), not five
+ * nav items.
  */
 export function AppLayout({ title, subtitle, actions, children }: { title: string; subtitle?: string; actions?: ReactNode; children: ReactNode }) {
   const user = useAuthStore((s) => s.user);
@@ -28,15 +48,19 @@ export function AppLayout({ title, subtitle, actions, children }: { title: strin
     } catch {
       // Revoking server-side is best-effort — clear the local session either way.
     }
+    // Navigate first, then clear the session. `ProtectedRoute.tsx` still has
+    // its own defense against the two updates landing in separate renders
+    // (see its doc comment) — this order is just the more sensible one on
+    // its own merits, not load-bearing for that fix.
+    navigate("/login", { replace: true });
     clear();
     toast.show("info", "You have been signed out.");
-    navigate("/login", { replace: true });
   };
 
   return (
     <div className="flex h-full">
       <aside className="flex w-56 shrink-0 flex-col border-r border-dark-200 bg-white dark:border-dark-700 dark:bg-dark-900">
-        <div className="flex h-14 items-center px-4 text-lg font-semibold text-brand-600 dark:text-brand-400">ProzentCare</div>
+        <div className="flex h-14 items-center px-4 text-lg font-semibold text-brand-600 dark:text-brand-400">ProzentServe</div>
         <nav className="flex-1 space-y-1 px-2">
           {NAV_ITEMS.filter((item) => !item.permission || user?.permissions.includes(item.permission)).map((item) => (
             <NavLink
@@ -62,6 +86,13 @@ export function AppLayout({ title, subtitle, actions, children }: { title: strin
             {user?.firstName} {user?.lastName}
           </p>
           <p className="truncate text-xs text-dark-500 dark:text-dark-400">{user?.role.name}</p>
+          {/* PRD gap-fix (§25/§26 "Profile" screen) — every authenticated user, no permission gate. */}
+          <NavLink
+            to="/admin/profile"
+            className="mt-2 flex items-center gap-1.5 text-sm text-dark-500 hover:text-dark-900 dark:text-dark-400 dark:hover:text-dark-50"
+          >
+            <UserCircle className="size-4" /> My Profile
+          </NavLink>
           <button
             onClick={handleLogout}
             className="mt-2 flex items-center gap-1.5 text-sm text-dark-500 hover:text-dark-900 dark:text-dark-400 dark:hover:text-dark-50"
@@ -77,7 +108,16 @@ export function AppLayout({ title, subtitle, actions, children }: { title: strin
             <h1 className="text-lg font-semibold text-dark-900 dark:text-dark-50">{title}</h1>
             {subtitle && <p className="text-sm text-dark-500 dark:text-dark-400">{subtitle}</p>}
           </div>
-          {actions}
+          <div className="flex items-center gap-3">
+            {actions}
+            <NotificationBell
+              fetchUnreadCount={notificationsService.unreadCount}
+              fetchList={notificationsService.list}
+              markRead={notificationsService.markRead}
+              markAllRead={notificationsService.markAllRead}
+              buildLink={(n) => (n.ticketId && n.customerId ? `/admin/tickets/${n.customerId}/${n.ticketId}` : null)}
+            />
+          </div>
         </header>
         <main className="flex-1 overflow-auto p-6">{children}</main>
       </div>

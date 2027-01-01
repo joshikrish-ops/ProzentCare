@@ -1,5 +1,6 @@
 import winston from "winston";
 import { env } from "./env";
+import { currentRequestFields } from "./requestContext";
 
 /**
  * PRD §50 requires "no sensitive data in logs". This is enforced by
@@ -15,6 +16,8 @@ const SENSITIVE_KEYS = new Set([
   "accessToken",
   "refreshToken",
   "authorization",
+  "smtpPassword",
+  "secret",
 ]);
 
 function redact(value: unknown): unknown {
@@ -46,10 +49,16 @@ const redactFormat = winston.format((info) => {
   return info;
 });
 
+const correlationFormat = winston.format((info) => {
+  for (const [key, value] of Object.entries(currentRequestFields())) info[key] ??= value;
+  return info;
+});
+
 export const logger = winston.createLogger({
   level: env.LOG_LEVEL,
   format: winston.format.combine(
     winston.format.timestamp(),
+    correlationFormat(),
     redactFormat(),
     env.NODE_ENV === "production" ? winston.format.json() : winston.format.combine(winston.format.colorize(), winston.format.simple()),
   ),

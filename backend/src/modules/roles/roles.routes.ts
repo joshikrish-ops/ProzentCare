@@ -1,39 +1,42 @@
 import { Router } from "express";
-import { asyncHandler } from "../../utils/asyncHandler";
-import { sendSuccess } from "../../utils/apiResponse";
+import { rolesController } from "./roles.controller";
 import { authenticate } from "../../middleware/auth.middleware";
-import { requirePermission } from "../../middleware/permission.middleware";
+import { requirePermission, requireAnyPermission } from "../../middleware/permission.middleware";
+import { validate } from "../../middleware/validate.middleware";
+import { createRoleSchema, updateRoleSchema, updateRolePermissionsSchema } from "./roles.validation";
 import { PERMISSIONS } from "../../constants/permissions";
-import { AppDataSource } from "../../database/data-source";
-import { Role } from "../../entities/master/Role";
-import { Permission } from "../../entities/master/Permission";
 
+/**
+ * Read-only in Phase 1's first cut ("enough for a 'create user' form to
+ * populate a role dropdown"); this is the write side that was always
+ * deferred as "Sprint 4-adjacent configuration work" and never actually
+ * scheduled — the Role & Permission Management gap-fix.
+ *
+ * `GET /` and `GET /permissions` keep the exact permission gates they
+ * already had (`USER_VIEW`/`ADMIN_ACCESS`) as one alternative, so nothing
+ * that already calls them (UsersPage.tsx's role dropdown) needs a new grant
+ * — `ROLE_VIEW` is accepted as the other alternative for the new admin
+ * screen. `GET /permissions` is registered before `GET /:id` so Express
+ * doesn't try to match "permissions" as a role id.
+ */
 const router = Router();
 router.use(authenticate);
 
-/**
- * Read-only in Phase 1's first cut: enough for a "create user" form to
- * populate a role dropdown, and for an admin screen to see what a role
- * grants. Full role/permission management (create/edit roles, assign
- * permissions) is Sprint 4-adjacent configuration work, not needed for
- * Sprint 2's auth flow to work end to end.
- */
-router.get(
-  "/",
-  requirePermission(PERMISSIONS.USER_VIEW),
-  asyncHandler(async (_req, res) => {
-    const roles = await AppDataSource.getRepository(Role).find({ order: { name: "ASC" } });
-    sendSuccess(res, roles);
-  }),
-);
-
+router.get("/", requireAnyPermission(PERMISSIONS.USER_VIEW, PERMISSIONS.ROLE_VIEW), rolesController.list);
 router.get(
   "/permissions",
-  requirePermission(PERMISSIONS.ADMIN_ACCESS),
-  asyncHandler(async (_req, res) => {
-    const permissions = await AppDataSource.getRepository(Permission).find({ order: { module: "ASC", action: "ASC" } });
-    sendSuccess(res, permissions);
-  }),
+  requireAnyPermission(PERMISSIONS.ADMIN_ACCESS, PERMISSIONS.ROLE_VIEW),
+  rolesController.listPermissions,
 );
+router.get("/:id", requirePermission(PERMISSIONS.ROLE_VIEW), rolesController.getById);
+router.post("/", requirePermission(PERMISSIONS.ROLE_CREATE), validate(createRoleSchema), rolesController.create);
+router.put("/:id", requirePermission(PERMISSIONS.ROLE_UPDATE), validate(updateRoleSchema), rolesController.update);
+router.put(
+  "/:id/permissions",
+  requirePermission(PERMISSIONS.ROLE_UPDATE),
+  validate(updateRolePermissionsSchema),
+  rolesController.updatePermissions,
+);
+router.delete("/:id", requirePermission(PERMISSIONS.ROLE_DELETE), rolesController.remove);
 
 export default router;

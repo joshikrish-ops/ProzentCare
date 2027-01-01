@@ -1,9 +1,19 @@
 import { Router } from "express";
 import rateLimit from "express-rate-limit";
 import { authController } from "./auth.controller";
+import { customerAuthController } from "./customerAuth.controller";
 import { authenticate } from "../../middleware/auth.middleware";
+import { authenticateTenant } from "../../middleware/tenantAuth.middleware";
 import { validate } from "../../middleware/validate.middleware";
-import { loginSchema, refreshSchema, forgotPasswordSchema, resetPasswordSchema } from "./auth.validation";
+import { loginSchema, refreshSchema, forgotPasswordSchema, resetPasswordSchema, updateProfileSchema, changePasswordSchema } from "./auth.validation";
+import {
+  customerLoginSchema,
+  customerRefreshSchema,
+  updateTenantProfileSchema,
+  changeTenantPasswordSchema,
+  customerForgotPasswordSchema,
+  customerResetPasswordSchema,
+} from "./customerAuth.validation";
 import { env } from "../../config/env";
 
 const router = Router();
@@ -74,5 +84,48 @@ router.post("/logout", authenticate, authController.logout);
  *     security: [{ bearerAuth: [] }]
  */
 router.get("/me", authenticate, authController.me);
+
+/**
+ * PRD gap-fix (§25/§26 "Profile" screen) — self-service profile edit and
+ * password change, distinct from an admin editing another user's record
+ * via `PATCH /users/:id`.
+ */
+router.put("/profile", authenticate, validate(updateProfileSchema), authController.updateProfile);
+router.post("/change-password", authenticate, validate(changePasswordSchema), authController.changePassword);
+
+/**
+ * Sprint 5: the customer-portal counterpart to the four routes above — see
+ * customerAuth.service.ts's doc comment for why a tenant user logs in with
+ * `customerCode` + `email` + `password` instead of just `email` +
+ * `password`, and middleware/tenantAuth.middleware.ts for the parallel
+ * `req.tenantUser` this populates instead of `req.user`.
+ */
+router.post("/customer-login", authLimiter, validate(customerLoginSchema), customerAuthController.login);
+router.post("/customer-refresh", validate(customerRefreshSchema), customerAuthController.refresh);
+
+/** Round-2 gap-fix (New Gap 12) — the tenant-side counterpart to `/auth/forgot-password` and `/auth/reset-password`. */
+router.post(
+  "/customer-forgot-password",
+  authLimiter,
+  validate(customerForgotPasswordSchema),
+  customerAuthController.forgotPassword,
+);
+router.post(
+  "/customer-reset-password",
+  authLimiter,
+  validate(customerResetPasswordSchema),
+  customerAuthController.resetPassword,
+);
+router.post("/customer-logout", authenticateTenant, customerAuthController.logout);
+router.get("/customer-me", authenticateTenant, customerAuthController.me);
+
+/** PRD gap-fix (§25/§26 "Profile" screen) — the tenant-side counterpart to `/auth/profile` and `/auth/change-password`. */
+router.put("/customer-profile", authenticateTenant, validate(updateTenantProfileSchema), customerAuthController.updateProfile);
+router.post(
+  "/customer-change-password",
+  authenticateTenant,
+  validate(changeTenantPasswordSchema),
+  customerAuthController.changePassword,
+);
 
 export default router;

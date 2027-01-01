@@ -39,6 +39,13 @@ export const authenticate = asyncHandler(async (req: Request, _res: Response, ne
 
   req.user = {
     id: user.id,
+    // Sprint 6: every mutation's audit_logs row denormalizes the actor's
+    // display name at write time (AuditLog.ts's doc comment) — resolving it
+    // here, once, off the user record `authenticate` already loaded, means
+    // no downstream controller needs its own extra lookup just to know its
+    // own caller's name.
+    firstName: user.firstName,
+    lastName: user.lastName,
     email: user.email,
     roleId: user.role.id,
     roleName: user.role.name,
@@ -47,3 +54,5 @@ export const authenticate = asyncHandler(async (req: Request, _res: Response, ne
 
   next();
 });
+// Lets config/openapi.ts document which kind of token a route needs.
+Object.assign(authenticate, { openapi: { auth: "vendor" as const } });

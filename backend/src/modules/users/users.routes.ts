@@ -14,6 +14,10 @@ router.use(authenticate);
 router.get("/", requirePermission(PERMISSIONS.USER_VIEW), usersController.list);
 router.get("/:id", requirePermission(PERMISSIONS.USER_VIEW), usersController.getById);
 router.post("/", requirePermission(PERMISSIONS.USER_CREATE), validate(createUserSchema), usersController.create);
+// PRD gap-fix (§9) — re-send the account-setup email for a still-"pending" user.
+router.post("/:id/resend-invite", requirePermission(PERMISSIONS.USER_UPDATE), usersController.resendInvite);
+// Round-2 gap-fix (§26.3 "Reset Password") — force a reset-password email for an already-active user.
+router.post("/:id/reset-password", requirePermission(PERMISSIONS.USER_UPDATE), usersController.adminResetPassword);
 router.put("/:id", requirePermission(PERMISSIONS.USER_UPDATE), validate(updateUserSchema), usersController.update);
 router.patch(
   "/:id/status",

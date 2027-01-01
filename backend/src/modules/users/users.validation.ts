@@ -13,7 +13,10 @@ export const createUserSchema = z.object({
     email: z.string().email(),
     phone: z.string().optional(),
     roleId: z.string().uuid().or(z.string().min(1)),
-    password: z.string().min(8).regex(/[A-Z]/).regex(/[0-9]/),
+    // PRD gap-fix (§9 "Pending" status): omitting `password` entirely
+    // creates the user in "pending" status with an emailed account-setup
+    // link instead — see users.service.ts's `create`.
+    password: z.string().min(8).regex(/[A-Z]/).regex(/[0-9]/).optional(),
   }),
 });
 

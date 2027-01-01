@@ -45,6 +45,68 @@
    'class'` config option in favor of this custom variant. */
 @custom-variant dark (&:where(.dark, .dark *));
 
+/*
+ * Sprint 7 (dashboards/charts) — a validated categorical palette plus a
+ * fixed, never-themed status palette, both from the `dataviz` skill's
+ * reference instance (already validated against CVD/contrast gates in
+ * both light and dark surfaces — see that skill's palette.md; not a
+ * candidate this codebase re-validated itself, just consumed as-is).
+ * Referenced by `components/charts/*` via `var(--chart-*)` in inline SVG
+ * `style`/`fill` attributes, never as raw hex in a component — the same
+ * "one token scale, swap it in one place" reasoning `brand-*`/`dark-*`
+ * above already follow for UI chrome.
+ *
+ * `--chart-series-N` is a FIXED assignment order (dataviz skill: "assign
+ * categorical hues in fixed order, never cycled") — a chart with fewer
+ * series always starts at slot 1, it never picks a different subset based
+ * on what's showing.
+ */
+:root {
+  --chart-surface: #fcfcfb;
+  --chart-ink-primary: #0b0b0b;
+  --chart-ink-secondary: #52514e;
+  --chart-ink-muted: #898781;
+  --chart-gridline: #e1e0d9;
+  --chart-baseline: #c3c2b7;
+
+  --chart-series-1: #2a78d6; /* blue */
+  --chart-series-2: #eb6834; /* orange */
+  --chart-series-3: #1baf7a; /* aqua */
+  --chart-series-4: #eda100; /* yellow */
+  --chart-series-5: #e87ba4; /* magenta */
+  --chart-series-6: #008300; /* green */
+  --chart-series-7: #4a3aa7; /* violet */
+  --chart-series-8: #e34948; /* red */
+
+  --chart-status-good: #0ca30c;
+  --chart-status-warning: #fab219;
+  --chart-status-serious: #ec835a;
+  --chart-status-critical: #d03b3b;
+}
+
+.dark {
+  --chart-surface: #1a1a19;
+  --chart-ink-primary: #ffffff;
+  --chart-ink-secondary: #c3c2b7;
+  --chart-ink-muted: #898781;
+  --chart-gridline: #2c2c2a;
+  --chart-baseline: #383835;
+
+  --chart-series-1: #3987e5;
+  --chart-series-2: #d95926;
+  --chart-series-3: #199e70;
+  --chart-series-4: #c98500;
+  --chart-series-5: #d55181;
+  --chart-series-6: #008300;
+  --chart-series-7: #9085e9;
+  --chart-series-8: #e66767;
+
+  --chart-status-good: #0ca30c;
+  --chart-status-warning: #fab219;
+  --chart-status-serious: #ec835a;
+  --chart-status-critical: #d03b3b;
+}
+
 @layer base {
   html,
   body,
@@ -54,4 +116,41 @@
   body {
     @apply bg-dark-50 text-dark-900 dark:bg-dark-950 dark:text-dark-50;
   }
+}
+
+/*
+ * Round-2 gap-fix (Tier 4 #9 "Rich text") — shared by both the editable
+ * surface (components/ui/RichTextEditor.tsx) and the read-only rendering of
+ * a saved comment/internal note (both ticket detail pages), so a comment
+ * looks the same while being written as it does once posted. Tailwind's
+ * preflight strips default `<ul>`/`<ol>` markers, so they're restored here
+ * rather than per-page.
+ */
+.rich-text-content p {
+  margin: 0 0 0.5rem;
+}
+.rich-text-content p:last-child {
+  margin-bottom: 0;
+}
+.rich-text-content ul {
+  list-style: disc;
+  padding-left: 1.25rem;
+  margin: 0.25rem 0;
+}
+.rich-text-content ol {
+  list-style: decimal;
+  padding-left: 1.25rem;
+  margin: 0.25rem 0;
+}
+.rich-text-content a {
+  color: var(--color-brand-600);
+  text-decoration: underline;
+}
+.dark .rich-text-content a {
+  color: var(--color-brand-400);
+}
+.rich-text-content[data-empty]::before {
+  content: attr(data-placeholder);
+  color: var(--color-dark-400);
+  pointer-events: none;
 }

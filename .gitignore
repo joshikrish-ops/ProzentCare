@@ -1,0 +1,29 @@
+# Secrets and local configuration (.env.example stays tracked)
+.env
+.env.*
+*.env
+!.env.example
+setsqlenv*.bat
+*.pem
+*.key
+*.pfx
+*.p12
+
+# Local assistant output folder (includes an environment file and a zip)
+Claude outputs/
+
+# Uploaded ticket attachments, database dumps, archives
+backend/uploads/
+*.dump
+*.bak
+*.zip
+
+# Installed and generated files
+node_modules/
+dist/
+coverage/
+*.log
+*.tsbuildinfo
+
+# Office lock files
+~$*

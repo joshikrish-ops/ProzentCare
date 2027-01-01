@@ -47,7 +47,7 @@ export function LoginPage() {
           <div className="mx-auto flex size-12 items-center justify-center rounded-full bg-brand-100 dark:bg-brand-900">
             <LogIn className="size-6 text-brand-600 dark:text-brand-300" aria-hidden />
           </div>
-          <h1 className="mt-4 text-xl font-semibold text-dark-900 dark:text-dark-50">Sign in to ProzentCare</h1>
+          <h1 className="mt-4 text-xl font-semibold text-dark-900 dark:text-dark-50">Sign in to ProzentServe</h1>
         </div>
 
         <form onSubmit={handleSubmit(onSubmit)} className="mt-8 flex flex-col gap-4" noValidate>

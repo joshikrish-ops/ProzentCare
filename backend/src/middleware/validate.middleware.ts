@@ -9,9 +9,10 @@ import { AnyZodObject } from "zod";
  * error.middleware.ts's ZodError branch).
  */
 export function validate(schema: AnyZodObject) {
-  return (req: Request, _res: Response, next: NextFunction) => {
+  const middleware = (req: Request, _res: Response, next: NextFunction) => {
     const result = schema.parse({ body: req.body, query: req.query, params: req.params });
     req.body = result.body ?? req.body;
     next();
   };
+  return Object.assign(middleware, { openapi: { schema } });
 }

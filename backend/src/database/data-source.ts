@@ -6,6 +6,31 @@ import { Permission } from "../entities/master/Permission";
 import { RolePermission } from "../entities/master/RolePermission";
 import { User } from "../entities/master/User";
 import { SeedTombstone } from "../entities/master/SeedTombstone";
+import { Customer } from "../entities/master/Customer";
+import { Application } from "../entities/master/Application";
+import { ApplicationModule } from "../entities/master/ApplicationModule";
+import { TicketType } from "../entities/master/TicketType";
+import { Category } from "../entities/master/Category";
+import { Priority } from "../entities/master/Priority";
+import { Severity } from "../entities/master/Severity";
+import { Status } from "../entities/master/Status";
+import { TicketNumberCounter } from "../entities/master/TicketNumberCounter";
+import { SupportTicketIndex } from "../entities/master/SupportTicketIndex";
+import { Notification } from "../entities/master/Notification";
+import { AuditLog } from "../entities/master/AuditLog";
+import { EmailTemplate } from "../entities/master/EmailTemplate";
+import { SupportLevel } from "../entities/master/SupportLevel";
+import { SupportGroup } from "../entities/master/SupportGroup";
+import { SupportGroupMember } from "../entities/master/SupportGroupMember";
+import { BusinessCalendar } from "../entities/master/BusinessCalendar";
+import { BusinessCalendarHours } from "../entities/master/BusinessCalendarHours";
+import { BusinessCalendarHoliday } from "../entities/master/BusinessCalendarHoliday";
+import { SlaPolicy } from "../entities/master/SlaPolicy";
+import { SlaPolicyVersion } from "../entities/master/SlaPolicyVersion";
+import { SlaPolicyRule } from "../entities/master/SlaPolicyRule";
+import { EscalationRule } from "../entities/master/EscalationRule";
+import { SlaInstanceIndex } from "../entities/master/SlaInstanceIndex";
+import { EmailDelivery } from "../entities/master/EmailDelivery";
 
 /**
  * The master store — customer registry, applications/modules, global
@@ -15,7 +40,39 @@ import { SeedTombstone } from "../entities/master/SeedTombstone";
  * entities, no stored procedures/triggers in the migrations. Only this
  * connection-options block is allowed to know which engine is in use.
  */
-const masterEntities = [Role, Permission, RolePermission, User, SeedTombstone];
+const masterEntities = [
+  Role,
+  Permission,
+  RolePermission,
+  User,
+  SeedTombstone,
+  Customer,
+  Application,
+  ApplicationModule,
+  TicketType,
+  Category,
+  Priority,
+  Severity,
+  Status,
+  TicketNumberCounter,
+  SupportTicketIndex,
+  Notification,
+  AuditLog,
+  EmailTemplate,
+  // Phase 2 — SLA Management & Escalation (development plan §1.1, Sprint 19).
+  SupportLevel,
+  SupportGroup,
+  SupportGroupMember,
+  BusinessCalendar,
+  BusinessCalendarHours,
+  BusinessCalendarHoliday,
+  SlaPolicy,
+  SlaPolicyVersion,
+  SlaPolicyRule,
+  EscalationRule,
+  SlaInstanceIndex,
+  EmailDelivery,
+];
 
 function buildConnectionOptions(): DataSourceOptions {
   const common = {

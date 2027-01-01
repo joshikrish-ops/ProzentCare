@@ -25,6 +25,10 @@ export class Role extends UuidEntity {
   @Column({ default: "active" })
   status!: "active" | "inactive";
 
+  /** Role & Permission Management gap-fix — see the AddRoleIsSystem migration's doc comment for what this flag protects and why. */
+  @Column({ name: "is_system", default: false })
+  isSystem!: boolean;
+
   @OneToMany(() => RolePermission, (rp) => rp.role)
   rolePermissions?: RolePermission[];
 
